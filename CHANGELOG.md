@@ -8,6 +8,14 @@ prints it.
 
 ## [Unreleased]
 
+### Changed
+
+- `paco get` also fetches what the dependencies need, so `paco.mod` lists only what the
+  project itself imports. When two modules ask for different versions of a third, the
+  highest compatible one is used, and incompatible ones are an error. `paco mod tidy`
+  reports a dependency that only another one needs as redundant, and `paco fix` no
+  longer adds those ([#635](https://github.com/pacolang/paco/issues/635)).
+
 ### Fixed
 
 - A `&mut` that an `if`, a `match` or a block gives as an argument or a receiver stays

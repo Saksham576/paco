@@ -1056,7 +1056,7 @@ program's.
 
 A test's `status` is `pass`, `fail` or `bench`. A dependency's `action` is
 `fetched` or `unchanged` for `get`; for `mod tidy`, `added` is one the code uses
-and `paco.mod` doesn't declare, and `removed` one that nothing uses.
+and `paco.mod` doesn't declare, and `removed` one that `paco.mod` doesn't need.
 
 A diagnostic:
 

@@ -99,19 +99,26 @@ paco = ">=0.1.0"
 ```
 
 ```
-paco get        fetch what paco.mod lists, and write the exact commits to paco.lock
+paco get        fetch what paco.mod lists and what that needs, and write paco.lock
 paco mod tidy   list the unused dependencies and the missing ones
 paco mod init   write a paco.mod in a directory that has none
 ```
 
 - Add the line to `paco.mod`, run `paco get`, then `use` the address. Commit
-  `paco.lock`.
+  `paco.lock`, which has the exact commit of every module.
+- List only what your own files import. `paco get` reads the `paco.mod` of each
+  dependency for the rest.
+- A program has one version of each module: the highest that any `paco.mod` asks for.
+  `v1.2.0` and `v1.5.0` give `v1.5.0`. `v1.0.0` and `v2.0.0` are an error, and so are
+  `v0.1.0` and `v0.2.0`.
+- `branch`, `rev` and `path` work only in your project's `paco.mod`, not in a
+  dependency's.
 - The code of a dependency is in its `src/`: `src/json.paco` for `example.com/team/json`,
   and the files next to it that declare the same `module json`.
 - `paco` is the range of compiler versions the module supports. It is optional.
 
-A dependency that contains `extern` or `unsafe` is `PACO-E1010` until the project says
-that it trusts it, above `[dependencies]`:
+A module that contains `extern` or `unsafe` is `PACO-E1010` until the project says
+that it trusts it, above `[dependencies]`, even when only a dependency imports it:
 
 ```toml
 ffi = ["example.com/team/json"]
