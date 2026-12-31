@@ -1,0 +1,4 @@
+error[PACO-E0602] input.paco:5:5: borrow of temporary value is stored in `all`, which outlives it
+error[PACO-E0601] input.paco:10:41: borrow of temporary value cannot outlive its owner
+error[PACO-E0602] input.paco:16:5: borrow of temporary value is stored in `last`, which outlives it
+error[PACO-E0601] input.paco:20:9: borrow of temporary value cannot outlive its owner

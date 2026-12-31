@@ -1,0 +1,13 @@
+struct S { n: i64 }
+
+const LIMIT: i64 = 1;
+
+fn f() { }
+
+fn main() {
+    f = 1;
+    LIMIT = 2;
+    S = 3;
+    None = 4;
+    print = 5;
+}

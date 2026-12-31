@@ -1,0 +1,22 @@
+fn first<U, T>(u: U, t: T) -> U { u }
+
+fn make<T>() -> Vec<T> { Vec::new() }
+
+fn pass<T>(value: T) -> T { first(value, 1) }
+
+fn collect<T>(value: T) -> i64 {
+    let mut texts = Vec::new();
+    texts.push("x");
+    print(texts[0]);
+    let mut made = make();
+    made.push("y");
+    print(made[0]);
+    let mut own = Vec::new();
+    own.push(value);
+    own.len()
+}
+
+fn main() {
+    print(pass("s"));
+    print(collect(1));
+}

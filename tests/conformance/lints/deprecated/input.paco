@@ -1,0 +1,52 @@
+use shapes;
+
+#[deprecated("say hello")]
+trait Greets {
+    fn hi(&self) -> string;
+}
+
+#[deprecated(replace = "Color")]
+enum Colour { Red, Green }
+
+methods Colour {
+    fn red() -> Colour { Colour::Red }
+}
+
+enum Color { Red }
+
+#[deprecated("it wraps")]
+fn old() -> i64 { older() }
+
+#[deprecated("it wraps too")]
+fn older() -> i64 { 1 }
+
+fn greet<T: Greets>(x: T) -> string { x.hi() }
+
+fn is_red(c: &Colour) -> bool {
+    match c {
+        Colour::Red => true,
+        Colour::Green => false,
+    }
+}
+
+#[allow(deprecated)]
+fn quiet() -> i64 { old() }
+
+fn main() {
+    print(shapes::area(2, 3));
+    print(shapes::area2(2, 3));
+    let square = shapes::Square { side: 2 };
+    print(square.side + shapes::Square::new(3).side);
+    let rect = Arc::new(shapes::Rect::unit());
+    print(rect
+        .width());
+    print(rect.wide());
+    print(shapes::MAX);
+    print(is_red(&Colour::Red));
+    let f = old;
+    print(f());
+    let old = 3;
+    print(old);
+    let make = || shapes::area(1, 1);
+    print(make());
+}

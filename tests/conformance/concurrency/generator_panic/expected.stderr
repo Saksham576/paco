@@ -1,4 +1,8 @@
 panic at input.paco:5:9: generator exhausted its limit
    at checked (input.paco:5:9)
+   at drain (input.paco:15:15)
+   at <spawned task> (input.paco:25:22)
 panic at input.paco:5:9: generator exhausted its limit
    at checked (input.paco:5:9)
+   at drain (input.paco:15:15)
+   at <spawned task> (input.paco:30:43)

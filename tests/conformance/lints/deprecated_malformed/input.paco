@@ -1,0 +1,15 @@
+#[deprecated]
+fn a() {}
+
+#[deprecated(replace = "no spaces")]
+fn b() {}
+
+#[deprecated(since = "1.2")]
+const C: i64 = 1;
+
+struct S {
+    #[deprecated("gone")]
+    x: i64,
+}
+
+fn main() {}

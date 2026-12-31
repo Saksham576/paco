@@ -1,0 +1,16 @@
+error[PACO-E0373] input.paco:3:8: `align` takes a power of two between 1 and 4096, as in `align(64)`
+error[PACO-E0373] input.paco:6:8: `align` takes a power of two between 1 and 4096, as in `align(64)`
+error[PACO-E0373] input.paco:9:8: `align` takes a power of two between 1 and 4096, as in `align(64)`
+error[PACO-E0373] input.paco:12:8: `align` takes a power of two between 1 and 4096, as in `align(64)`
+error[PACO-E0373] input.paco:15:1: `packed` and `align(N)` contradict each other; keep one
+error[PACO-E0373] input.paco:18:18: a `#[repr]` takes one `align(N)`
+error[PACO-E0373] input.paco:21:1: `packed` applies to a struct, not to an enum
+error[PACO-E0373] input.paco:24:8: unknown representation `aligned`; use `C`, `packed`, `align(N)`, or an integer type on an enum
+error[PACO-E0373] input.paco:33:17: field `a` of the packed struct `Direct` holds `Aligned`, which has an `align(N)`
+  note: `packed` removes the padding that `align(N)` needs; drop one of the two
+error[PACO-E0373] input.paco:36:24: field `holder` of the packed struct `Nested` holds `Aligned`, which has an `align(N)`
+  note: `packed` removes the padding that `align(N)` needs; drop one of the two
+error[PACO-E0375] input.paco:42:5: `Dropped` has a `#[repr]` that fixes its layout and cannot have a `drop` method
+  note: put `Dropped` in a field of a struct without `#[repr]` and give that struct the `drop` method
+error[PACO-E0371] input.paco:49:25: `Level` cannot be passed to C by value; pass `*const Level` or `*mut Level`
+  note: an enum with an `align(N)` has no C type to pass it as

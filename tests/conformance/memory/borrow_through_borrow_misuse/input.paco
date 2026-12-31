@@ -1,0 +1,57 @@
+module main;
+
+struct Inner {
+    items: Vec<i64>,
+
+    fn list(&self) -> &Vec<i64> { &self.items }
+}
+
+struct Outer {
+    inner: Inner,
+
+    fn inner(&self) -> &Inner { &self.inner }
+
+    fn inner_mut(&mut self) -> &mut Inner { &mut self.inner }
+}
+
+fn make() -> Outer {
+    Outer { inner: Inner { items: Vec::new() } }
+}
+
+fn of_local() -> &Vec<i64> {
+    let o = make();
+    let inner = o.inner();
+    &inner.items
+}
+
+fn of_temporary() -> &Vec<i64> {
+    &make().inner().items
+}
+
+fn of_block() {
+    let items = {
+        let o = make();
+        let inner = o.inner();
+        &inner.items
+    };
+    print(items.len());
+}
+
+fn changed() {
+    let mut o = make();
+    let items = o.inner().list();
+    o.inner.items.push(1);
+    print(items.len());
+}
+
+fn changed_mut() {
+    let mut o = make();
+    let items = &mut o.inner_mut().items;
+    print(o.inner.items.len());
+    items.push(1);
+}
+
+fn main() {
+    changed();
+    changed_mut();
+}

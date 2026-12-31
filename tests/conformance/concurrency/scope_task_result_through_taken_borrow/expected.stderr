@@ -1,0 +1,4 @@
+error[PACO-E0602] input.paco:12:40: a closure that changes `numbers` cannot return a borrow of it
+  note at input.paco:11:25: borrowed here
+  note: the next call could change it while the first result is still held; return an owned value
+

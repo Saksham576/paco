@@ -1,0 +1,12 @@
+module main;
+
+use text;
+
+fn dangling() -> &string {
+    let owned = "a" + "b";
+    text::same(&owned)
+}
+
+fn main() {
+    print(dangling());
+}

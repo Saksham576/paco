@@ -44,6 +44,7 @@ AttributedItem = { OuterAttribute } [ "pub" ] Item ;
 
 Item = FunctionDecl
      | StructDecl
+     | UnionDecl
      | EnumDecl
      | TraitDecl
      | MethodsBlock
@@ -51,14 +52,14 @@ Item = FunctionDecl
      | TypeAliasDecl
      | ExternBlock ;
 
-(* #[test]  #[derive(Display, Clone)]  #[allow(lint_code)]  #[repr(C)]
+(* #[test]  #[derive(Display, Clone)]  #[allow(lint_code)]  #[repr(C, align(64))]
    `@` is not an attribute sigil; it means pattern binding only (`n @ 1..=9`).
    See RFC 0016, compile-time execution. *)
 OuterAttribute = "#" "[" Identifier [ "(" [ AttributeArgList ] ")" ] "]" ;
 
 AttributeArgList = AttributeArg { "," AttributeArg } [ "," ] ;
 
-AttributeArg = Literal | Path | Identifier | OuterAttribute ;
+AttributeArg = Literal | Path | Identifier [ "(" [ AttributeArgList ] ")" ] | OuterAttribute ;
 
 (* use std::io
    use example.com/team/json
@@ -168,6 +169,10 @@ StructMember = { OuterAttribute } [ "pub" ] ( StructField | FunctionDecl | Const
 (* The `,` after a field or variant is required unless it is the last member. *)
 StructField = Identifier ":" Type [ "," ] ;
 
+(* A C union, for FFI. `union` is a word only here; elsewhere it is an
+   identifier (spec §18). *)
+UnionDecl = "union" Identifier "{" { { OuterAttribute } [ "pub" ] StructField } "}" ;
+
 EnumDecl = "enum" Identifier [ GenericParams ] [ WhereClause ]
            "{" { EnumMember } "}" ;
 
@@ -276,8 +281,10 @@ BorrowType = "&" [ Lifetime [ "mut" ] ] Type | "&mut" Type ;
    aliasing guarantee, so dereferencing one requires an `unsafe` block. *)
 RawPointerType = ( "*const" | "*mut" ) Type ;
 
-(* [Type; Size] — e.g. [i64; 64] *)
-ArrayType = "[" Type ";" IntegerLiteral "]" ;
+(* [T; N] — e.g. [i64; 64], [[f32; 4]; 4], [T; N * 2]: N elements inline, no heap.
+   The length is an integer literal, a `const` of the module, a const generic
+   parameter, or arithmetic over them (RFC 0009, arrays and slices). *)
+ArrayType = "[" Type ";" ConstExpr "]" ;
 
 (* []u8   []i64   []f32 — an OWNED, fixed-length heap buffer.
    `[]T` owns its elements and frees them when it drops. It is a shrink-wrapped
@@ -448,7 +455,7 @@ AtomExpr = Literal
          | StructInitExpr
          | PathExpr
          | TupleExpr
-         | SliceExpr
+         | ArrayExpr
          | BlockExpr
          | ControlFlowExpr
          | QuoteExpr
@@ -488,8 +495,9 @@ StructInitField = Identifier [ ":" Expr ]
    decides the meaning, exactly as it does for the type forms (§3). *)
 TupleExpr = "(" [ ExprList ] ")" ;
 
-(* [1, 2, 3]   []   [0; 64] — the last form fills 64 elements with 0 *)
-SliceExpr = "[" [ ExprList ] "]"
+(* [1, 2, 3]   []   [0; 64] — an array `[T; N]`. The last form evaluates its
+   value once and copies it into 64 elements; the length is a ConstExpr. *)
+ArrayExpr = "[" [ ExprList ] "]"
           | "[" Expr ";" Expr "]" ;
 
 ExprList = Expr { "," Expr } [ "," ] ;
@@ -529,6 +537,11 @@ ControlFlowExpr = IfExpr
                 | UnsafeExpr ;
 
 (* if cond { }   if cond { } else { }   if let pat = expr { } *)
+(* At most 256 brackets, blocks, prefix operators, types and patterns are open
+   inside one another, and a chain of operators, calls or `else if` has at most
+   1024 links (PACO-E0117). *)
+(* In the header of an IfExpr, MatchExpr, WhileExpr or ForExpr, a StructLiteral
+   appears only inside `(`, `[` or `{`; elsewhere its `{` opens the body. *)
 IfExpr = "if" [ "let" Pattern "=" ] Expr BlockExpr
          [ "else" ( BlockExpr | IfExpr ) ] ;
 
@@ -552,14 +565,15 @@ LoopExpr = "loop" BlockExpr ;
 
 (* select {
        v = rx1.recv() => handle(v),
-       timeout(Duration::seconds(1)) => log("timeout"),
+       r = tx2.send(item) => log(r),
+       timeout(time::Duration::seconds(1)) => log("timeout"),
    } *)
 SelectExpr = "select" "{" { SelectArm } "}" ;
 
-(* Binding form: identifier = channel_expr => handler
-   Plain form:   timeout_expr => handler             *)
+(* The Expr before "=>" is `rx.recv()`, `tx.send(value)` or, with nothing
+   bound, `timeout(duration)`; spec section 8, "select". *)
 (* Same `,` rule as MatchArm. *)
-SelectArm = [ Identifier "=" ] Expr "=>" Expr [ "," ]
+SelectArm = [ ( Identifier | "_" ) "=" ] Expr "=>" Expr [ "," ]
           | "default" "=>" Expr [ "," ] ;
 
 (* Only valid inside `iter fn` blocks — see RFC 0017, tasks and channels / spec §8 *)
@@ -673,8 +687,9 @@ summarizes them for cross-reference only.
 Identifier = (* [A-Za-z_][A-Za-z0-9_]*  — not a keyword *) ;
 
 (* A function, method or field name. `iter` starts a generator only before
-   `fn`, so after `fn` or `.` it is a name: `b.iter(|| work())` (spec §12). *)
-Name       = Identifier | "iter" ;
+   `fn`, and `spawn` a task only where an expression starts, so after `fn` or
+   `.` each is a name: `b.iter(|| work())` (spec §12), `s.spawn(|| work())`. *)
+Name       = Identifier | "iter" | "spawn" ;
 
 Lifetime   = (* "'" Identifier  — e.g. 'a  'static *) ;
 
@@ -685,7 +700,7 @@ Literal    = IntegerLiteral
            | BoolLiteral ;
 
 IntegerLiteral = (* 42  1_000  0xFF  0b1010 *) ;
-FloatLiteral   = (* 3.14  1.0e9 *) ;
+FloatLiteral   = (* 3.14  1.0e9  2.5e-3  1e6 *) ;
 StringLiteral  = (* "UTF-8 text" with \n \t \r \0 \" \\ \u{e9} escapes *) ;
 CharLiteral    = (* 'a'  '\n'  '\''  '\0'  '\u{e9}' *) ;
 BoolLiteral    = "true" | "false" ;

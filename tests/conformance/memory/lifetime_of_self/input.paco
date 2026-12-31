@@ -1,0 +1,27 @@
+//! A parameter with the lifetime of `self` is borrowed by the result too, also
+//! where the result is a type with no place for a lifetime.
+
+use stdlib::string;
+
+struct Both {
+    a: &string,
+    b: &string,
+}
+
+struct Text {
+    value: string,
+
+    fn with<'a>(&'a self, other: &'a string) -> Both { Both { a: &self.value, b: other } }
+
+    fn or<'a>(&'a self, other: &'a string) -> &string {
+        if self.value.len() > 1 { &self.value } else { other }
+    }
+}
+
+fn main() {
+    let other = "o" + "ther";
+    let text = Text { value: "t" + "" };
+    let both = text.with(&other);
+    print(both.a + both.b);
+    print(text.or(&other));
+}

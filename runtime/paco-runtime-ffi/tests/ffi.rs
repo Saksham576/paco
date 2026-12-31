@@ -4,8 +4,7 @@
 use std::sync::Once;
 
 use paco_runtime_ffi::{
-    PacoLocation, PacoStr, paco_print_int, paco_rt_channel, paco_rt_generator_new, paco_rt_generator_next,
-    paco_rt_generator_release, paco_rt_generator_yield, paco_rt_init, paco_rt_join, paco_rt_join_handle_release,
+    PacoLocation, PacoStr, paco_print_int, paco_rt_channel, paco_rt_init, paco_rt_join, paco_rt_join_handle_release,
     paco_rt_panic, paco_rt_panic_bounds, paco_rt_panic_range, paco_rt_receiver_release, paco_rt_recv, paco_rt_send,
     paco_rt_sender_release, paco_rt_sender_retain, paco_rt_spawn, paco_rt_spawn_blocking, paco_rt_tcp_connect,
     paco_rt_tcp_read, paco_rt_tcp_stream_release, paco_rt_tcp_write,
@@ -138,51 +137,6 @@ fn channel_send_and_recv_hand_off_between_a_spawned_task_and_the_caller() {
     unsafe { paco_rt_join(handle, std::ptr::null_mut(), 0, std::ptr::null_mut()) };
 }
 
-static CANCELLED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-unsafe extern "C-unwind" fn yields_three_values(_captures: *const u8, cancelled: i64) {
-    if cancelled != 0 {
-        CANCELLED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        return;
-    }
-    for value in [1i64, 2, 3] {
-        let bytes = value.to_ne_bytes();
-        // SAFETY: this thunk only ever runs under `paco_rt_generator_new`'s
-        // coroutine, and `bytes` is 8 readable bytes.
-        if unsafe { paco_rt_generator_yield(bytes.as_ptr(), 8) } != 0 {
-            CANCELLED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return;
-        }
-    }
-}
-
-#[test]
-fn generator_yields_the_expected_sequence_across_repeated_next_calls() {
-    // SAFETY: `yields_three_values` reads no captures and hands its values
-    // back through `paco_rt_generator_yield`.
-    let handle = unsafe { paco_rt_generator_new(yields_three_values, std::ptr::null(), 0) };
-
-    let mut values = Vec::new();
-    loop {
-        let mut out = [0u8; 8];
-        // SAFETY: `handle` is live, and `out` has room for the 8-byte values.
-        let status = unsafe { paco_rt_generator_next(handle, out.as_mut_ptr(), 8) };
-        if status != 0 {
-            break;
-        }
-        values.push(i64::from_ne_bytes(out));
-    }
-
-    assert_eq!(values, vec![1, 2, 3]);
-
-    // Exhausted: every later call keeps returning 1, not panicking or
-    // resuming a finished coroutine.
-    let mut out = [0u8; 8];
-    // SAFETY: as in the loop above.
-    let status = unsafe { paco_rt_generator_next(handle, out.as_mut_ptr(), 8) };
-    assert_eq!(status, 1);
-}
-
 #[test]
 fn releasing_the_last_sender_closes_the_channel() {
     ensure_init();
@@ -244,23 +198,6 @@ fn releasing_a_join_handle_detaches_the_task_without_cancelling_it() {
     }
 }
 
-#[test]
-fn releasing_an_unfinished_generator_resumes_it_cancelled() {
-    let before = CANCELLED.load(std::sync::atomic::Ordering::SeqCst);
-    let mut out = [0u8; 8];
-    // SAFETY: `yields_three_values` reads no captures and yields through
-    // `paco_rt_generator_yield`; `out` has room for its 8-byte values, and
-    // each handle is released once, after its last use.
-    unsafe {
-        let suspended = paco_rt_generator_new(yields_three_values, std::ptr::null(), 0);
-        assert_eq!(paco_rt_generator_next(suspended, out.as_mut_ptr(), 8), 0);
-        paco_rt_generator_release(suspended);
-        let unstarted = paco_rt_generator_new(yields_three_values, std::ptr::null(), 0);
-        paco_rt_generator_release(unstarted);
-    }
-    assert_eq!(CANCELLED.load(std::sync::atomic::Ordering::SeqCst) - before, 2);
-}
-
 fn paco_str(text: &'static str) -> PacoStr {
     PacoStr { ptr: text.as_ptr(), len: text.len() as i64 }
 }
@@ -277,7 +214,7 @@ fn run_child(test: &str) -> std::process::Output {
 /// unwinding: with 101, if the panic was recorded with `message`.
 fn exit_unwinding(message: &str) -> ! {
     let recorded = paco_runtime::take_unwinding();
-    std::process::exit(if recorded.as_deref() == Some(message) { 101 } else { 1 })
+    std::process::exit(if recorded.is_some_and(|panic| panic.message == message) { 101 } else { 1 })
 }
 
 #[test]
@@ -381,7 +318,7 @@ fn tcp_connect_round_trips_ipv6_loopback() {
     let mut connected = [0u64; 2];
     // SAFETY: `host` points to live bytes, and `connected` is the 16-byte
     // payload slot of a `Result<TcpStream, i64>`.
-    let status = unsafe { paco_rt_tcp_connect(&host, i64::from(port), connected.as_mut_ptr().cast()) };
+    let status = unsafe { paco_rt_tcp_connect(&host, i64::from(port), u64::MAX, connected.as_mut_ptr().cast()) };
     assert_eq!(status, 1, "connect should succeed");
     // SAFETY: a success payload holds the `Arc` pointer `connect` wrote.
     let handle = unsafe { *connected.as_ptr().cast::<*const paco_runtime_ffi::StreamOpaque>() };

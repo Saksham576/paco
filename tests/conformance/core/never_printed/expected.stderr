@@ -1,0 +1,2 @@
+panic at input.paco:2:11: inside print
+   at main (input.paco:2:11)

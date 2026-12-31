@@ -1,0 +1,14 @@
+module main;
+
+#[repr(C)]
+union Both { a: i32, b: i32 }
+
+fn main() {
+    let mut both = Both { a: 1 };
+    unsafe {
+        let a = &mut both.a;
+        let b = &both.b;
+        *a = 2;
+        print(*b);
+    }
+}

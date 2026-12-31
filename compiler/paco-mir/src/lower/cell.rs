@@ -1,9 +1,9 @@
 //! `Rc`, `Arc` and the cells: their methods, and using a value through an
 //! `Rc` (spec §3, "Escape hatch: reference counting").
 //!
-//! A cell is one allocation, `[count, lock, value]`. The lock word of a
-//! `Mutex` or an `RwLock` is a spin lock; a `RefCell` counts its readers there,
-//! or has [`REF_CELL_UPDATING`].
+//! A cell is one allocation, `[count, lock, value]`. A `Mutex` or an `RwLock`
+//! has its lock in the lock word; a `RefCell` counts its readers there, or has
+//! [`REF_CELL_UPDATING`].
 
 use super::*;
 use crate::glue::{CELL_LOCK_OFFSET, CellGuard, REF_CELL_UPDATING};
@@ -51,14 +51,14 @@ impl Lowerer<'_> {
         let ty = self.type_of(call_expr);
         match (type_name, method, args) {
             ("Rc" | "Arc", "get", []) => self.cell_call("value", vec![handle], ty),
-            ("Rc" | "Arc", "clone" | "strong_count", []) | ("Cell", "get", []) => {
-                self.cell_call(method, vec![handle], ty)
-            }
+            ("Rc" | "Arc", "clone" | "strong_count", [])
+            | ("Cell", "get", [])
+            | ("Mutex" | "RwLock", "is_poisoned", []) => self.cell_call(method, vec![handle], ty),
             (_, "read", [f]) => self.lower_cell_access(type_name, handle, Access::Read, f, ty),
             (_, "update", [f]) => self.lower_cell_access(type_name, handle, Access::Update, f, ty),
             (_, "set" | "replace", [value]) => {
                 let value_ty = self.type_of(value);
-                let old = self.lower_cell_replace(type_name, handle, value, value_ty.clone());
+                let old = self.lower_cell_replace(type_name, method, handle, value, value_ty);
                 if method == "replace" {
                     return old;
                 }
@@ -108,23 +108,46 @@ impl Lowerer<'_> {
                 self.store_state(address, Operand::Constant(Constant::Int(REF_CELL_UPDATING, IntWidth::I64)));
                 CellGuard::Writer
             }
-            _ => {
-                self.cell_call("lock", vec![Operand::Copy(Place::Local(cell))], Type::Unit);
-                CellGuard::Lock
+            ("RwLock", Access::Read) => {
+                self.lock_unpoisoned(type_name, cell, "shared");
+                CellGuard::Shared
+            }
+            (_, Access::Read) => {
+                self.lock_unpoisoned(type_name, cell, "exclusive");
+                CellGuard::Exclusive
+            }
+            (_, Access::Update) => {
+                self.lock_unpoisoned(type_name, cell, "exclusive");
+                CellGuard::Poisoning
             }
         };
         let held = self.cell_call("guard", vec![Operand::Copy(Place::Local(cell))], guard.ty());
         let value = self.cell_call("value", vec![Operand::Copy(Place::Local(cell))], value_ty);
         let result = self.call_closure(closure, vec![value], result_ty);
-        if let Operand::Move(Place::Local(held)) = held {
-            self.drop_local(held);
-        }
+        let Operand::Move(Place::Local(held)) = held else { return result };
+        let unlock = match guard {
+            CellGuard::Reader | CellGuard::Writer => {
+                self.drop_local(held);
+                return result;
+            }
+            CellGuard::Shared => "unlock_shared",
+            CellGuard::Exclusive | CellGuard::Poisoning => "unlock_exclusive",
+        };
+        self.push(Statement::Forget(Place::Local(held)));
+        self.cell_call(unlock, vec![Operand::Copy(Place::Local(cell))], Type::Unit);
         result
     }
 
     /// Puts `value` in the cell and gives back what was there. The access lasts
-    /// only for the swap.
-    fn lower_cell_replace(&mut self, type_name: &str, handle: Operand, value: &Expr, ty: Type) -> Operand {
+    /// only for the swap. `set` recovers a poisoned cell.
+    fn lower_cell_replace(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        handle: Operand,
+        value: &Expr,
+        ty: Type,
+    ) -> Operand {
         let cell = self.cell_address(handle);
         let value = self.lower_operand(value);
         let value = self.detach(value, ty.clone());
@@ -133,14 +156,36 @@ impl Lowerer<'_> {
             let (_, state) = self.ref_cell_state(cell);
             self.panic_unless(BinOp::Eq, state);
         }
-        if locks {
-            self.cell_call("lock", vec![Operand::Copy(Place::Local(cell))], Type::Unit);
+        if locks && method == "set" {
+            self.cell_call("lock_exclusive", vec![Operand::Copy(Place::Local(cell))], I64);
+        } else if locks {
+            self.lock_unpoisoned(type_name, cell, "exclusive");
         }
         let old = self.cell_call("replace", vec![Operand::Copy(Place::Local(cell)), value], ty);
         if locks {
-            self.cell_call("unlock", vec![Operand::Copy(Place::Local(cell))], Type::Unit);
+            let unlock = if method == "set" { "unlock_clear" } else { "unlock_exclusive" };
+            self.cell_call(unlock, vec![Operand::Copy(Place::Local(cell))], Type::Unit);
         }
         old
+    }
+
+    /// Takes the lock of a `Mutex` or an `RwLock`; on a poisoned one, gives it
+    /// back and panics.
+    fn lock_unpoisoned(&mut self, type_name: &str, cell: Local, access: &str) {
+        let cell = || vec![Operand::Copy(Place::Local(cell))];
+        let poisoned = match self.cell_call(&format!("lock_{access}"), cell(), I64) {
+            Operand::Copy(Place::Local(poisoned)) => poisoned,
+            other => panic!("a number is a local, not {other:?}"),
+        };
+        let sound = self.compare_place(BinOp::Eq, &Place::Local(poisoned), Constant::Int(0, IntWidth::I64));
+        let refused = self.reserve_block();
+        self.branch_unless(sound, refused);
+        let accessed = self.current;
+        self.switch_to(refused);
+        self.cell_call(&format!("unlock_{access}"), cell(), Type::Unit);
+        let message = format!("`{type_name}` is poisoned: a task panicked while updating it");
+        self.lower_panic(Operand::Constant(Constant::Str(message)));
+        self.switch_to(accessed);
     }
 
     /// The address of the cell a handle points to, read once.

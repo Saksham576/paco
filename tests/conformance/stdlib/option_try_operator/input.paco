@@ -1,0 +1,58 @@
+struct User {
+    name: string,
+    admin: bool,
+
+    fn drop(&mut self) {
+        print("drop " + self.name)
+    }
+}
+
+fn next_up(o: Option<i64>) -> Option<i64> {
+    let x = o?;
+    Some(x + 1)
+}
+
+fn first_admin(users: &Vec<User>) -> Option<&User> {
+    let user = users.iter().find(|u| u.admin)?;
+    Some(user)
+}
+
+// `held` is dropped on both paths, and the payload moves out of `Some`.
+fn name_of(user: Option<User>) -> Option<string> {
+    let held = User { name: "held", admin: false };
+    let user = user?;
+    Some(user.name.clone())
+}
+
+fn nested(o: Option<Option<i64>>) -> Option<i64> {
+    Some(o?? * 10)
+}
+
+fn as_result(o: Option<i64>) -> Result<i64, string> {
+    Ok(o.ok_or("missing")?)
+}
+
+fn main() {
+    print(next_up(Some(1)));
+    print(next_up(None));
+
+    let mut users: Vec<User> = Vec::new();
+    users.push(User { name: "ana", admin: false });
+    print(first_admin(&users).is_none());
+    users.push(User { name: "bia", admin: true });
+    match first_admin(&users) {
+        Some(user) => print(user.name),
+        None => print("nobody"),
+    }
+
+    print(name_of(Some(User { name: "caio", admin: false })));
+    print(name_of(None));
+
+    print(nested(Some(Some(4))));
+    print(nested(Some(None)));
+    print(nested(None));
+
+    print(as_result(Some(5)));
+    print(as_result(None));
+    print("end");
+}

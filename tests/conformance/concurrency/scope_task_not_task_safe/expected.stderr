@@ -1,0 +1,5 @@
+error[PACO-E0505] input.paco:5:17: `cell` cannot cross into another task: it holds an `Rc`, `Cell` or `RefCell`; use `Arc` and `Mutex`
+  note at input.paco:5:20: the task captures `cell` here
+error[PACO-E0505] input.paco:6:17: `r` cannot cross into another task: it holds an `Rc`, `Cell` or `RefCell`; use `Arc` and `Mutex`
+  note at input.paco:6:20: the task captures `r` here
+

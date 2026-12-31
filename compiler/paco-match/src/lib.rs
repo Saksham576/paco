@@ -28,8 +28,12 @@ pub enum Shape<T> {
     /// Every value is built by exactly one of these constructors, listed in
     /// declaration order.
     Closed(Vec<Constructor<T>>),
-    /// Values are told apart by literals and ranges alone (integers, strings,
-    /// ...), so no finite set of arms covers them all.
+    /// The integers from `min` to `max`, told apart by literals and ranges.
+    Ints { min: i128, max: i128 },
+    /// Every character, told apart like integers, by code point.
+    Chars,
+    /// Values are told apart by literals alone (strings, floats), so no finite
+    /// set of arms covers them all.
     Open,
     /// Not analysed: a refutable pattern of this type covers nothing and is
     /// never reported.
@@ -94,6 +98,26 @@ pub fn missed_by<S: Signature>(pattern: &Pat, ty: &S::Ty, signature: &S) -> Opti
     Check { signature }.missing(&rows, std::slice::from_ref(ty)).and_then(|witness| witness.first().map(render))
 }
 
+impl<T> Shape<T> {
+    /// The positions of its values, for a type whose values have an order.
+    fn positions(&self) -> Vec<(i128, i128)> {
+        match self {
+            Shape::Ints { min, max } => vec![(*min, *max)],
+            // The surrogates between the two are not characters.
+            Shape::Chars => vec![(0, 0xD7FF), (0xE000, 0x10_FFFF)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The value at `position`, one of `positions`.
+    fn scalar_at(&self, position: i128) -> Scalar {
+        match (self, u32::try_from(position).ok().and_then(char::from_u32)) {
+            (Shape::Chars, Some(value)) => Scalar::Char(value),
+            _ => Scalar::Int(position),
+        }
+    }
+}
+
 impl<T> Constructor<T> {
     fn applied_to(&self, fields: Vec<Pt>) -> Pt {
         Pt::Con { name: self.name.clone(), fields, names: self.names.clone() }
@@ -150,10 +174,19 @@ impl<S: Signature> Check<'_, S> {
                     &[constructor.fields.as_slice(), types_rest].concat(),
                 )
             }
-            Pt::Value(_) | Pt::Range(_) => {
+            Pt::Value(_) => {
                 let rows: Vec<Row> =
                     rows.iter().filter(|row| covers(&row[0], head)).map(|row| row[1..].to_vec()).collect();
                 self.useful(&rows, pattern_rest, types_rest)
+            }
+            Pt::Range(range) => {
+                let within: Vec<_> =
+                    self.signature.shape(ty).positions().into_iter().filter_map(|part| range.clip(part)).collect();
+                // A range that holds no value of the type has its own error.
+                within.is_empty()
+                    || split(&rows, &within)
+                        .into_iter()
+                        .any(|part| self.useful(&rows_over(&rows, part), pattern_rest, types_rest))
             }
             Pt::Wild => match self.signature.shape(ty) {
                 Shape::Closed(constructors)
@@ -168,6 +201,9 @@ impl<S: Signature> Check<'_, S> {
                         )
                     })
                 }
+                shape @ (Shape::Ints { .. } | Shape::Chars) => split(&rows, &shape.positions())
+                    .into_iter()
+                    .any(|part| self.useful(&rows_over(&rows, part), pattern_rest, types_rest)),
                 _ => self.useful(&default_rows(&rows), pattern_rest, types_rest),
             },
         }
@@ -179,8 +215,15 @@ impl<S: Signature> Check<'_, S> {
             return rows.is_empty().then(Vec::new);
         };
         let rows = expand_or(rows);
-        let Shape::Closed(constructors) = self.signature.shape(ty) else {
-            return self.missing(&default_rows(&rows), types_rest).map(|rest| [vec![Pt::Wild], rest].concat());
+        let constructors = match self.signature.shape(ty) {
+            Shape::Closed(constructors) => constructors,
+            shape @ (Shape::Ints { .. } | Shape::Chars) => {
+                return split(&rows, &shape.positions()).into_iter().find_map(|part| {
+                    let rest = self.missing(&rows_over(&rows, part), types_rest)?;
+                    Some([vec![part_pattern(&shape, part)], rest].concat())
+                });
+            }
+            _ => return self.missing(&default_rows(&rows), types_rest).map(|rest| [vec![Pt::Wild], rest].concat()),
         };
         for constructor in &constructors {
             let arity = constructor.fields.len();
@@ -211,7 +254,9 @@ impl<S: Signature> Check<'_, S> {
     fn already_covered(&self, rows: &[Row], pattern: Option<&Pt>, types: &[S::Ty]) -> String {
         if rows.iter().any(|row| matches!(row[0], Pt::Wild)) {
             "_".to_string()
-        } else if self.missing(rows, types).is_none() {
+        } else if self.missing(rows, types).is_none()
+            && types.first().is_some_and(|ty| self.signature.shape(ty).positions().is_empty())
+        {
             "all constructors".to_string()
         } else {
             pattern.map_or_else(|| "_".to_string(), render)
@@ -262,13 +307,65 @@ fn default_rows(rows: &[Row]) -> Vec<Row> {
     rows.iter().filter(|row| matches!(row[0], Pt::Wild)).map(|row| row[1..].to_vec()).collect()
 }
 
+/// Cuts `parts`, spans of positions, where a range of the first column starts or
+/// ends, so that each row matches all of a piece or none of it. The pieces no
+/// range holds are all alike to the rows, so only the first of them is kept.
+fn split(rows: &[Row], parts: &[(i128, i128)]) -> Vec<(i128, i128)> {
+    let ranges: Vec<(i128, i128)> = rows
+        .iter()
+        .filter_map(|row| match &row[0] {
+            Pt::Range(range) => range.ends(),
+            _ => None,
+        })
+        .collect();
+    let mut pieces = Vec::new();
+    let mut gap_kept = false;
+    for &(first, last) in parts {
+        let mut starts: Vec<i128> = ranges.iter().flat_map(|&(start, end)| [start, end + 1]).collect();
+        starts.retain(|start| (first + 1..=last).contains(start));
+        starts.push(first);
+        starts.sort_unstable();
+        starts.dedup();
+        let ends = starts[1..].iter().map(|start| start - 1).chain([last]);
+        for piece in starts.iter().copied().zip(ends) {
+            let is_gap = !ranges.iter().any(|&(start, end)| start <= piece.0 && piece.1 <= end);
+            if !(is_gap && gap_kept) {
+                pieces.push(piece);
+            }
+            gap_kept |= is_gap;
+        }
+    }
+    pieces
+}
+
+/// The rows that match the values of `piece`, one of `split`, without their
+/// first column.
+fn rows_over(rows: &[Row], piece: (i128, i128)) -> Vec<Row> {
+    let matches = |head: &Pt| match head {
+        Pt::Wild => true,
+        Pt::Range(range) => range.ends().is_some_and(|(first, last)| first <= piece.0 && piece.1 <= last),
+        _ => false,
+    };
+    rows.iter().filter(|row| matches(&row[0])).map(|row| row[1..].to_vec()).collect()
+}
+
+/// How a diagnostic shows the values of `piece`. One too wide to be worth
+/// spelling out, such as every `i64` below zero, is `_`.
+fn part_pattern<T>(shape: &Shape<T>, piece: (i128, i128)) -> Pt {
+    const WIDEST_SHOWN: i128 = 0xFFFF;
+    let (first, last) = piece;
+    if shape.positions().contains(&piece) || last - first >= WIDEST_SHOWN {
+        return Pt::Wild;
+    }
+    Pt::Range(ScalarRange { start: shape.scalar_at(first), end: shape.scalar_at(last), inclusive: true })
+}
+
 /// Whether a row whose first pattern is `row_head` matches every value that
-/// `pattern` does, for a literal or a range.
+/// `pattern` does, for a literal of a type without an order.
 fn covers(row_head: &Pt, pattern: &Pt) -> bool {
     match (row_head, pattern) {
         (Pt::Wild, _) => true,
         (Pt::Value(covering), Pt::Value(covered)) => covering == covered,
-        (Pt::Range(range), Pt::Range(other)) => range.contains(other),
         _ => false,
     }
 }
@@ -315,7 +412,7 @@ fn lower<S: Signature>(pattern: &Pat, ty: &S::Ty, signature: &S) -> Option<Pt> {
         }),
         Pat::Binding { pattern, .. } | Pat::Reference { pattern, .. } => lower(pattern, ty, signature),
         Pat::Literal(literal, _) => {
-            if let (Shape::Open, Some(value)) = (&shape, scalar(pattern)) {
+            if let (Shape::Ints { .. } | Shape::Chars, Some(value)) = (&shape, scalar(pattern)) {
                 return Some(Pt::Range(ScalarRange { start: value, end: value, inclusive: true }));
             }
             let key = literal_key(literal);
@@ -325,13 +422,13 @@ fn lower<S: Signature>(pattern: &Pat, ty: &S::Ty, signature: &S) -> Option<Pt> {
                     .any(|constructor| constructor.name == key && constructor.fields.is_empty())
                     .then(|| Pt::Con { name: key, fields: Vec::new(), names: Vec::new() }),
                 Shape::Open => Some(Pt::Value(key)),
-                Shape::Unknown => None,
+                Shape::Ints { .. } | Shape::Chars | Shape::Unknown => None,
             }
         }
         // Only a `quote` template holds one, and substitution replaces it.
         Pat::Splice(..) => None,
         Pat::Range { start, end, inclusive, .. } => match shape {
-            Shape::Open => {
+            Shape::Ints { .. } | Shape::Chars => {
                 let (start, end) = (scalar(start)?, scalar(end)?);
                 Some(Pt::Range(ScalarRange { start, end, inclusive: *inclusive }))
             }
@@ -435,11 +532,11 @@ impl ScalarRange {
         (start <= last).then_some((start, last))
     }
 
-    fn contains(self, other: &Self) -> bool {
-        match (self.ends(), other.ends()) {
-            (Some((start, last)), Some((other_start, other_last))) => start <= other_start && other_last <= last,
-            _ => false,
-        }
+    /// The part of `span` the range holds, if any.
+    fn clip(self, span: (i128, i128)) -> Option<(i128, i128)> {
+        let (first, last) = self.ends()?;
+        let (first, last) = (first.max(span.0), last.min(span.1));
+        (first <= last).then_some((first, last))
     }
 
     fn display(&self) -> String {

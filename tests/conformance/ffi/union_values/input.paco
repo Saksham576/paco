@@ -1,0 +1,55 @@
+module main;
+
+#[repr(C)]
+#[derive(Copy)]
+struct Pair { x: i32, y: i32 }
+
+#[repr(C)]
+pub union Bits { pub whole: u64, half: Pair, bytes: [u8; 8], real: f64 }
+
+#[repr(C, align(32))]
+union Wide { a: u8, b: Bits, p: *const u8 }
+
+#[repr(C)]
+struct Tagged { tag: i32, value: Bits }
+
+fn low(bits: Bits) -> i32 { unsafe { bits.half.x } }
+
+fn change(bits: &mut Bits) { bits.half.y = 1; }
+
+fn main() {
+    let mut a = Bits { real: 1.0 };
+    print(unsafe { a.whole } == 4607182418800017408);
+    a.whole = 0;
+    a.bytes[0] = 7;
+    a.half.y = 2;
+    let b = a;
+    a.whole = 5;
+    unsafe {
+        print(b.whole == 2 * 4294967296 + 7);
+        a.whole += 1;
+        print(a.whole);
+        print(b.bytes);
+        let half = b.half;
+        print(half.x + half.y);
+    }
+    print(low(a));
+    change(&mut a);
+    print(unsafe { a.half.y });
+    print(size_of<Wide>());
+    print(align_of<Wide>());
+    print(offset_of<Bits>(real));
+    let w = Wide { a: 9 };
+    print(unsafe { w.b.whole });
+    let mut t = Tagged { tag: 1, value: Bits { half: Pair { x: 3, y: 0 } } };
+    t.value.half.x = 8;
+    print(size_of<Tagged>());
+    print(unsafe { t.value.whole });
+    let many: Vec<Bits> = [Bits { whole: 1 }, Bits { whole: 2 }].into_iter().collect<Vec<Bits>>();
+    print(unsafe { many[1].whole });
+    let p = &raw_of(&b) as *const Bits;
+    print(unsafe { (*p).whole } == 2 * 4294967296 + 7);
+    print(comptime { let u = Bits { half: Pair { x: 1, y: 1 } }; unsafe { u.whole } });
+}
+
+fn raw_of(bits: &Bits) -> Bits { *bits }

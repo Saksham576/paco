@@ -1,0 +1,159 @@
+module core;
+
+pub methods<T, const N: i64> [T; N] {
+    /// The number of elements, `N`.
+    pub fn len(&self) -> i64 {
+        N
+    }
+
+    /// Whether `N` is 0.
+    pub fn is_empty(&self) -> bool {
+        N == 0
+    }
+
+    /// The element at `i`, or `None` unless `0 <= i < N`.
+    pub fn get(&self, i: i64) -> Option<&T> {
+        if i < 0 || i >= N {
+            Option::None
+        } else {
+            Option::Some(&self[i])
+        }
+    }
+
+    /// Like `get`, for changing the element in place.
+    pub fn get_mut(&mut self, i: i64) -> Option<&mut T> {
+        if i < 0 || i >= N {
+            Option::None
+        } else {
+            Option::Some(&mut self[i])
+        }
+    }
+
+    /// The first element, or `None` when empty.
+    pub fn first(&self) -> Option<&T> {
+        self.get(0)
+    }
+
+    /// The last element, or `None` when empty.
+    pub fn last(&self) -> Option<&T> {
+        self.get(N - 1)
+    }
+
+    /// A borrow of each element in order (see `Vec::iter`).
+    pub fn iter(&self) -> SliceIter<T> {
+        SliceIter { data: &self, pos: 0, len: N }
+    }
+
+    /// A `&mut` borrow of each element in order (see `Vec::iter_mut`).
+    pub fn iter_mut(&mut self) -> SliceIterMut<T> {
+        SliceIterMut { data: &mut self, pos: 0, len: N }
+    }
+
+    /// Each element itself, in order (see `Vec::into_iter`).
+    pub fn into_iter(self) -> ArrayIntoIter<T, N> {
+        ArrayIntoIter { data: self, pos: 0 }
+    }
+
+    /// Sorts with `compare` (see `Vec::sort_by`). Stable, O(N log N).
+    pub fn sort_by(&mut self, compare: fn(&T, &T) -> i64) {
+        sort_prefix_by(&mut self, N, compare);
+    }
+
+    /// The address of the first element, for C code. It is valid while the
+    /// array is neither moved nor dropped.
+    pub fn as_ptr(&self) -> *const T {
+        slice_as_ptr(&self)
+    }
+
+    /// Like `as_ptr`, for C code that writes the elements.
+    pub fn as_mut_ptr(&mut self) -> *mut T {
+        slice_as_mut_ptr(&mut self)
+    }
+}
+
+/// Owns the elements of a consumed `[T; N]` and moves each one out.
+pub struct ArrayIntoIter<T, const N: i64> {
+    data: [T; N],
+    pos: i64,
+
+    pub fn next(&mut self) -> Option<T> {
+        if self.pos >= N {
+            return Option::None;
+        }
+        self.pos = self.pos + 1;
+        Option::Some(slice_take(&mut self.data, self.pos - 1))
+    }
+}
+
+pub methods<T: Ord, const N: i64> [T; N] {
+    /// Sorts the elements in ascending order. Stable, O(N log N).
+    pub fn sort(&mut self) {
+        sort_prefix(&mut self, N);
+    }
+
+    /// The order of the first elements that differ.
+    pub fn cmp(&self, other: &[T; N]) -> i64 {
+        for i in 0..N {
+            let order = self[i].cmp(&other[i]);
+            if order != 0 {
+                return order;
+            }
+        }
+        0
+    }
+}
+
+pub methods<T: Eq, const N: i64> [T; N] {
+    /// Whether an element is equal to `value`.
+    pub fn contains(&self, value: &T) -> bool {
+        for i in 0..N {
+            if self[i] == *value {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether every element equals the one in its place in `other`.
+    pub fn eq(&self, other: &[T; N]) -> bool {
+        for i in 0..N {
+            if self[i] != other[i] {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub methods<T: Hash, const N: i64> [T; N] {
+    /// A hash of every element in order.
+    pub fn hash(&self) -> u64 {
+        let mut hash = N.hash();
+        for i in 0..N {
+            hash = (hash, self[i].hash()).hash();
+        }
+        hash
+    }
+}
+
+pub methods<T: Clone, const N: i64> [T; N] {
+    /// An array holding a clone of every element.
+    pub fn clone(&self) -> [T; N] {
+        let mut out = array_of_zeros<T, N>();
+        for i in 0..N {
+            out[i] = self[i].clone();
+        }
+        out
+    }
+}
+
+/// `[1, 2]`.
+pub methods<T: Display, const N: i64> [T; N] {
+    pub fn display(&self) -> string {
+        let mut items: Vec<string> = Vec::new();
+        for i in 0..N {
+            items.push(self[i].display());
+        }
+        "[" + items.join(&", ") + "]"
+    }
+}

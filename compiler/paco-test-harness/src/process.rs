@@ -2,14 +2,18 @@
 //!
 //! A case that hangs must fail the run instead of blocking it, and a program
 //! that spawns helpers must not leave them behind. The child therefore runs in
-//! its own process group (Unix) or is killed as a tree (`taskkill /T` on
-//! Windows), and its standard output and error are drained by two threads
+//! its own process group (Unix) or job object (Windows), and its standard output and error are drained by two threads
 //! while this thread waits: a child that fills a pipe must not block and then
 //! be reported as a hang.
 
 use std::io::{self, Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
 
 /// What a child produced, and whether the deadline ended it.
 #[derive(Debug)]
@@ -81,7 +85,7 @@ pub fn run_with_timeout(command: &mut Command, stdin: &[u8], timeout: Duration) 
     }
 
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let pid = child.id();
+    let group = Group::of(&child);
     let mut pipe = child.stdin.take().expect("stdin was just piped");
     let input = stdin.to_vec();
     let writer = std::thread::spawn(move || {
@@ -99,7 +103,7 @@ pub fn run_with_timeout(command: &mut Command, stdin: &[u8], timeout: Duration) 
         match child.try_wait()? {
             Some(status) => break (status, false),
             None if Instant::now() >= deadline => {
-                kill_tree(pid);
+                group.kill();
                 let _ = child.kill();
                 break (child.wait()?, true);
             }
@@ -121,24 +125,65 @@ fn read_all(reader: &mut impl Read) -> Vec<u8> {
     bytes
 }
 
+/// The child and everything it started, to be killed together.
 #[cfg(unix)]
-fn kill_tree(pid: u32) {
-    // A negative pid names the process group `process_group(0)` created.
-    // SAFETY: `pid` is the child this process just spawned, a negative pid
-    // addresses its process group, and SIGKILL cannot be blocked.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGKILL);
+struct Group(u32);
+
+#[cfg(unix)]
+impl Group {
+    fn of(child: &Child) -> Self {
+        Self(child.id())
+    }
+
+    fn kill(&self) {
+        // A negative pid names the process group `process_group(0)` created.
+        // SAFETY: the pid is of the child this process just spawned, a negative
+        // pid addresses its process group, and SIGKILL cannot be blocked.
+        unsafe {
+            libc::kill(-(self.0 as i32), libc::SIGKILL);
+        }
     }
 }
 
+/// The child and everything it started, to be killed together. What a process
+/// of a job starts belongs to the job, even after its parent has ended.
 #[cfg(windows)]
-fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+struct Group {
+    pid: u32,
+    job: Option<OwnedHandle>,
+}
+
+#[cfg(windows)]
+impl Group {
+    fn of(child: &Child) -> Self {
+        // SAFETY: both arguments may be null: the job has no name and the
+        // default security.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        let job = (!job.is_null()).then(|| {
+            // SAFETY: the call above created `job`, and nothing else owns it.
+            unsafe { OwnedHandle::from_raw_handle(job) }
+        });
+        if let Some(job) = &job {
+            // A child that has already ended can't join, and needs no kill.
+            // SAFETY: both handles are open during the call.
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        }
+        Self { pid: child.id(), job }
+    }
+
+    fn kill(&self) {
+        // Reaches what the child started before it joined the job.
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &self.pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if let Some(job) = &self.job {
+            // SAFETY: the handle is open during the call.
+            unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -242,6 +287,24 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "a grandchild kept the program's output pipe open past the deadline"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_deadline_kills_a_process_whose_parent_has_ended() {
+        use std::os::windows::process::CommandExt;
+
+        // The inner `cmd` ends at once, so no walk of parent ids finds its
+        // `ping`, which holds the program's output pipe for 30 seconds.
+        let mut command = Command::new("cmd");
+        command.raw_arg("/C start /b cmd /C start /b ping -n 30 127.0.0.1 & ping -n 30 127.0.0.1 >nul");
+        let started = Instant::now();
+        let result = run_with_timeout(&mut command, b"", Duration::from_secs(1)).unwrap();
+        assert!(result.timed_out, "the deadline must end the program");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "a process without a parent kept the program's output pipe open past the deadline"
         );
     }
 

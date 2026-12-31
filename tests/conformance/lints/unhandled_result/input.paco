@@ -1,0 +1,23 @@
+fn risky() -> Result<i64, string> { Ok(1) }
+
+fn steps() -> Result<(), string> {
+    risky()?;
+    let _ = risky();
+    let value = risky();
+    risky();
+    if value.is_ok() { risky(); } else { }
+    for i in 0..2 { risky() }
+    match value {
+        Ok(_) => risky(),
+        Err(_) => risky(),
+    };
+    Ok(())
+}
+
+#[allow(unhandled_result)]
+fn on_purpose() { risky(); }
+
+fn main() {
+    let _ = steps();
+    on_purpose();
+}

@@ -1,0 +1,6 @@
+error[PACO-E0307] input.paco:10:5: cannot assign through immutable binding or shared borrow
+error[PACO-E0307] input.paco:11:5: mutable method receiver requires a mutable binding
+error[PACO-E0307] input.paco:12:17: cannot take a mutable borrow of immutable `h`
+error[PACO-E0307] input.paco:15:5: cannot assign through immutable binding or shared borrow
+error[PACO-E0307] input.paco:16:5: mutable method receiver requires a mutable binding
+

@@ -1,0 +1,120 @@
+module main;
+
+use stdlib::string;
+
+trait Named {
+    fn name(&self) -> string;
+}
+
+struct Tag {
+    text: string,
+
+    fn drop(&mut self) {
+        print("drop " + self.text);
+    }
+}
+
+methods Tag: Named {
+    fn name(&self) -> string {
+        self.text.clone()
+    }
+}
+
+fn find(words: &Vec<string>, wanted: string) -> Option<i64> {
+    let mut i = 0;
+    loop {
+        if i == words.len() {
+            break None;
+        }
+        if words[i] == wanted {
+            break Some(i);
+        }
+        i += 1;
+    }
+}
+
+fn longest(words: &Vec<string>) -> &string {
+    let mut best = &words[0];
+    let mut i = 1;
+    loop {
+        if i == words.len() {
+            break best;
+        }
+        if words[i].len() > best.len() {
+            best = &words[i];
+        }
+        i += 1;
+    }
+}
+
+fn third_tag() -> Tag {
+    let mut i = 0;
+    loop {
+        i += 1;
+        let tag = Tag { text: "tag " + i.to_string() };
+        if i == 3 {
+            break tag;
+        }
+    }
+}
+
+fn nested(limit: i64) -> i64 {
+    let mut n = 0;
+    let sum = loop {
+        let tens = loop {
+            n += 1;
+            if n == limit {
+                return 1;
+            }
+            if n > 3 {
+                break n * 10;
+            }
+        };
+        for i in 0..5 {
+            if i == 2 {
+                break;
+            }
+            n += 1;
+        }
+        break tens + n;
+    };
+    sum
+}
+
+fn main() {
+    let mut words = Vec::new();
+    words.push("aa" + "");
+    words.push("bbb" + "");
+    words.push("c" + "");
+    print(find(&words, "c").unwrap());
+    print(find(&words, "d").is_none());
+    print(longest(&words));
+    print(third_tag().text);
+    print(nested(100));
+    print(nested(2));
+    let byte: u8 = loop { break 5; };
+    print(byte);
+    let named: Box<dyn Named> = loop { break Box::new(Tag { text: "boxed" }); };
+    print(named.name());
+    let empty: Vec<i64> = loop { break Vec::new(); };
+    print(empty.len());
+    let (one, text) = loop { break (1, "a" + "b"); };
+    print(one + loop { break 2; });
+    print(text);
+    let clamp = |n: i64| loop {
+        if n > 1 {
+            break 1;
+        }
+        break n;
+    };
+    print(clamp(4));
+    let place = loop {
+        match find(&words, "bbb") {
+            Some(i) => break i + 100,
+            None => continue,
+        }
+    };
+    print(place);
+    loop { break Tag { text: "unused" }; };
+    print("end");
+}

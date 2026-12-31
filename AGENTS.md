@@ -23,150 +23,32 @@ Before generating, editing, or reviewing any `.paco` file:
 This is not optional. Paco has its own idioms — guessing leads to code that
 doesn't compile or that contradicts the design.
  
-## 2. Language quick-reference
- 
+## 2. How to write Paco
+
+[`docs/guide/`](docs/guide/) is the reference: `overview.md` first, then the topics the
+change touches (`syntax`, `ownership`, `errors`, `traits`, `closures`, `concurrency`,
+`modules`, `testing`, `stdlib`, `comptime`, `tensors`, `ffi`). `paco guide` and
+`paco guide <topic>` print the same text.
+
+The guide says how to write what the compiler accepts today; the spec says why, and
+what the language is meant to be. When a change makes something new possible, or
+changes a rule, the guide changes in the same pull request. `cargo test` compiles
+every `paco` block in it.
+
 - **What Paco is for**: general-purpose programming — services, CLIs, games,
   critical flows, compilers and AI systems on one foundation, in one binary.
   **No Python interop**: the boundary is the C ABI. When two designs conflict,
   memory safety and the single binary come first; then the one a reader can check
   locally, then the simpler one to use, then the faster one (spec §0).
-- **Modules**: a directory is a module. Every file starts with `module <name>`
-  matching the directory, then `use` imports, then items — in that order, always.
-  Imports bind whole modules (`use stdlib::io` → `io::read_file(...)`); there is no
-  selective or wildcard import, and call sites stay qualified. In a project
-  (a directory with `paco.mod` saying `module = "hello"`), the root module is
-  every file next to `paco.mod` and `use hello/util` loads `util/`; a lone file's
-  `use geo;` loads the sibling `geo.paco`.
-- **Visibility**: private by default, `pub` exports. `pub` on a `struct`/`enum`
-  exports the type only — fields, methods and associated consts each need their
-  own `pub`. Enum variants are exported with the enum. Paco does **not** use
-  Go's capitalisation rule.
-- **Constants**: `const NAME: Type = expr` — the annotation is mandatory and the
-  initialiser must be compile-time evaluable. There is **no mutable global
-  state**: no `static`, no `static mut`, no module-level `var`. Shared mutable
-  state is `Arc<Mutex<T>>`.
-- **Numeric types**: `i8..i64`, `u8..u64`, `f16`, `bf16`, `f32`,
-  `f64`, `f8e4m3`, `f8e5m2`. There is no `int`, `uint` or `byte`; an
-  unsuffixed integer literal with no expected type is `i64`. `f16`/`bf16` do arithmetic; **FP8 does not** — it is
-  storage only, so widen with `as` to compute. **No implicit conversion between
-  float types in either direction** — even widening needs an explicit `as`.
-  A numeric *literal* is not a typed value: it takes the type its context
-  expects (`x + 1` with `x: i32`, `take(4)`, `v.push(1)` on a `Vec<u8>`) and is
-  `i64`/`f64` with none; one that doesn't fit is `PACO-E0329`. `as` never
-  panics: integers truncate or extend, float to integer saturates and maps NaN
-  to 0; only a `u8` converts to `char`. `%` on floats is C `fmod`.
-- **FFI**: `extern "C" { fn ...; }` declares foreign functions, all implicitly
-  `unsafe fn`. Call them inside `unsafe { }`, which is an expression block. Raw
-  pointers `*const T` / `*mut T` are FFI-only — never an escape hatch for
-  ordinary code. Structs and
-  enums shared with C need `#[repr(C)]` (or an integer `#[repr]` on an enum
-  without payloads, whose variants may then have values: `Red = 4`); structs
-  cross by pointer, never by value. Export with `pub extern "C" fn`.
-- **Prelude**: `Option`/`Result` and their variants, `Range`/`RangeInclusive`,
-  the operator traits (`Add`, `Display`, `Iter`, `FromIter`, `Index`, `From`...),
-  `Vec`/`Map`/`Set`/`StringBuf`,
-  `Box`/`Rc`/`Arc`/`Cell`/`RefCell`/`Mutex`/`RwLock`, `channel`/`Sender`/`Receiver`/
-  `spawn_blocking`/`TaskPanic`, and `print`/`panic` are in scope without import.
-  Everything else is imported — including `Duration` (`stdlib::time`), `stdlib::io`
-  (text), `stdlib::fs` (bytes, directories, metadata), `stdlib::process`
-  (run a program: `process::Command`), `stdlib::env` (arguments, variables),
-  `stdlib::path` (`path::join(&dir, &name)`, never `dir + "/" + name`) and
-  `stdlib::math`. Full table in spec §13
-  ([RFC 0013, the prelude](https://github.com/pacolang/rfcs/blob/main/text/0013-prelude.md)).
-- **Integer overflow**: checked in debug, **wrapping** in release
-  ([RFC 0006, integer overflow](https://github.com/pacolang/rfcs/blob/main/text/0006-integer-overflow.md)).
-  Write `wrapping_add`, `saturating_add`, `checked_add` or `overflowing_add`
-  when the behaviour matters — the default is the hardware's, not a promise.
-- **Errors as values**: `Result<T, E>` and `Option<T>`. No exceptions, no `null`.
-  Propagate with the postfix `?`. `panic` is only for unrecoverable bugs, never
-  control flow. Combinators take a closure as a plain `fn` parameter:
-  `unwrap_or`, `unwrap_or_else`, `map`, `and_then` on both; `ok_or`/`ok_or_else`
-  on `Option`; `map_err`, `ok` on `Result`.
-- **Memory**: ownership + move by default. Borrows `&` (shared/immutable) and
-  `&mut` (mutable); aliasing rule: N `&` XOR one `&mut`, per place: `self.a` and
-  `self.b` can be used together, but `self.method()` uses all of `self` and
-  `v[i]` all of `v`. Lifetimes are inferred —
-  only annotate `'a` when the compiler asks. No hidden clones: moving a
-  non-`Copy` value out of `*r`, `r.field`, `v[i]` or a capture is `PACO-E0504`;
-  borrow it or write `.clone()`. `Box<T>` owns one value on the heap: use it for a
-  type that contains itself (`Add(Box<Expr>, Box<Expr>)`). `&b` is accepted where a
-  `&T` is expected, and `*b` moves the value out. Escape hatch: `Rc<T>` / `Arc<T>`
-  using `Cell`, `RefCell`, `Mutex`, or `RwLock` for interior mutability. Methods
-  and fields see through `Rc`/`Arc` (`names.len()`, `user.name`). `Cell` holds a
-  `Copy` value; the others lend theirs to a closure, `c.read(|v| v.len())` and
-  `c.update(|v| v.push(x))`, and nothing borrowed leaves it.
-  Deterministic cleanup (RAII) at scope exit.
-- **Blocking calls**: a foreign call occupies its OS thread. Wrap it in
-  `spawn_blocking(move || ...)`, which runs it off the worker pool and returns the
-  same handle `spawn` does
-  ([RFC 0019, blocking calls](https://github.com/pacolang/rfcs/blob/main/text/0019-blocking-calls.md)).
-- **Concurrency**: lightweight M:N tasks via `spawn f(args)`. No `async`/`await` —
-  the runtime suspends on I/O automatically. `spawn` returns a handle;
-  `h.join() -> Result` recovers the value or the task's isolated panic (a panic
-  in a task does NOT bring down the process). Channels: `channel<T>(capacity: n)`,
-  `tx.send(x)?`, `rx.recv()`, `tx.close()`, and `select { ... }` (with optional `default =>`).
-  A read-modify-write on shared state is `m.update(|v| *v += 1)`, which holds
-  the lock across the closure; `read` then `set` is two critical sections and
-  loses updates. Don't block inside `read` or `update`, and don't use the same
-  `Mutex` or `RwLock` in its own closure: the lock spins (spec §3).
-- **Synchronous generators**: `iter fn name() -> T { ... yield x ... }`. Pulled by
-  the consumer (`for x in name()`), with no task cost. `yield` only appears here.
-- **Iterators**: every type with `next` has `map`, `filter`, `take`, `skip`,
-  `enumerate`, `zip`, `chain` (lazy, no allocation) and `collect<Vec<T>>()`, `fold`,
-  `count`, `last`, `nth`, `find`, `position`, `any`, `all`, `min`, `max`.
-  `v.iter()` yields `&T`, so `filter` and `find` see `&&T`: fields and methods work
-  (`|u| u.admin`), a comparison needs `**x`. Return an adaptor with a `move` closure.
-- **Methods**: defined **inside** the `struct`/`enum` block. Receivers:
-  `&self` (reads — the common case), `&mut self` (mutates), `self` (consumes —
-  rare). To extend a type defined in another module, use a separate
-  `methods T { ... }` block; those methods can be called but never satisfy a
-  trait. **No inheritance** — compose with traits and structs.
-- **Traits + dyn**: **implicit** satisfaction, checked **statically**: a type
-  satisfies a trait when its own methods have the trait's full signatures. A
-  trait with type parameters (`From<T>`, `Index<Idx>`) or with no required method
-  takes a block, `methods AppError: From<IoError> { fn from(e: IoError) -> AppError
-  { ... } }`, in the module of the type or of the trait. Use `&dyn Trait`
-  or `&mut dyn Trait` for dynamic dispatch (vtable, visible cost): a `&T` coerces
-  to one when `T` has the trait's methods with the trait's signatures. To own the
-  value use `Box<dyn Trait>`, `Rc<dyn Trait>` or `Arc<dyn Trait>`, which a `Box<T>`,
-  `Rc<T>` or `Arc<T>` coerces to: `Vec<Box<dyn Shape>>`. The value then holds no
-  borrow, and behind `Box` and `Arc` it must be task-safe.
-- **Generics**: `fn f<T>(v: T)`, bounds via `T: Trait`. Monomorphized (zero cost).
-- **Metaprogramming**: `comptime` (compile-time execution, type introspection,
-  code generation) + special traits (`Add`, `Index`, `Display`, `Iter`...).
-  Derives via attribute: `#[derive(Display, Clone, Eq, Ord, Hash, Default)]`;
-  there is no `Debug`, `Display` shows the fields. On a generic
-  type, each type parameter is bounded by the derived trait. A `Map` key or a
-  `Set` element needs `Eq` and `Hash`; a tuple has both when its elements do.
-- **Tests**: `#[test]`, `#[bench]`, `#[should_panic]` above the function, in a
-  `_test.paco` file. A benchmark takes the `Bencher` the attribute brings into
-  scope: `#[bench] fn bench_parse(b: &mut Bencher) { b.iter(|| parse(input)) }`.
-  A `#[test] #[should_panic]` function passes only if it panics. In a project a
-  test is compiled with its whole module, private items included. Assertions come
-  from `use stdlib::test;`: `test::assert_eq(add(2, 3), 5)`.
-- **Strings**: always valid UTF-8. The escapes are `\n \t \r \0 \\ \" \u{e9}` (`\'` in a
-  `char`); any other is `PACO-E0105`. `s.len()` counts **bytes**; `s.chars()`
-  iterates characters; `s.bytes()` iterates bytes. Byte slicing validates
-  character boundaries. `==` on strings compares by **value** (contents), not by
-  pointer; `<`/`>` order them byte by byte. `a + b` on two strings is a new
-  string; neither operand is moved. `s.clone()` is an independent copy.
-  `Map::get`/`contains_key` and `Set::contains` borrow the key: `m.get(&k)`.
-  With `use stdlib::string;`: `split(&sep)`, `lines()`, `trim()`,
-  `contains`/`starts_with`/`ends_with`, `find(&needle)` (a byte offset),
-  `to_lower`/`to_upper` (ASCII only), `parse_int()`, `parse_uint()`,
-  `parse_int_radix(16)`, `parse_uint_radix(16)` and `parse_float()` (all
-  return `Option`).
-- **Iterating**: `for x in &c` binds `&T`, `for x in &mut c` binds `&mut T`, and
-  `for x in c` binds `T` and consumes `c`. `get`, `first` and `last` return a
-  borrow (`Option<&T>`); read a `Copy` element with `*x`.
-- **Doc comments**: `///` above the declaration; examples in fenced ```paco blocks.
+
 ## 3. Project commands
  
 ```
-paco new <name>             create <name>/ with paco.mod and main.paco
+paco new <name>             create <name>/ with paco.mod, main.paco and an AGENTS.md
+paco guide [topic]          how to write Paco, as text built into the compiler
 paco run [file] [-- args]   build (cached) + run; same binary as `paco build`
 paco build                  build (dev backend) -> single binary
-paco build --release        build (optimizing backend)
+paco build --release        build (optimizing backend, no symbols; --symbols keeps them)
 paco build --target=<triple>  cross-compilation
 paco check <file>           parse + types + borrow check, no codegen
 paco test [path]            run #[test] functions
@@ -202,6 +84,9 @@ In code, external modules are imported by their module path (URL-like), e.g.
 `use example.com/team/json`. Standard-library modules use the short `stdlib::` path.
 To add a dependency, list its URL and tag under `[dependencies]` in `paco.mod`,
 then run `paco get`.
+A dependency that contains `extern` or `unsafe` is `PACO-E1010` until the project
+lists it in `ffi = ["example.com/team/fastlib"]`, above `[dependencies]`. That grants
+it trust, so ask the user before adding an entry.
 
 **`stdlib` versus a library import.** `stdlib` (short path, no host) is the
 small, domain-neutral core: the prelude, `string`, `io`, `sync`, `collections`,
@@ -211,12 +96,8 @@ library's public signature needing it) — see `docs/ecosystem.md`, governed by
 [RFC 0015, standard library scope](https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md).
 Domain libraries — `Tensor`, `Matrix`, `DataFrame`, BLAS — are imported by
 their full path (`use github.com/pacolang/tensor`), fetched with `paco get`,
-and versioned independently of the compiler. `stdlib/numerics.paco`,
-`stdlib/math.paco` and `stdlib/blas.paco` still ship inside this repository
-today but are marked for extraction to `pacolang/tensor`, `pacolang/math` and
-`pacolang/blas` — write new domain code as if it already lived in a library:
-never add a compiler feature, a diagnostic, or a `stdlib` module because it
-happens to be useful for one type.
+and versioned independently of the compiler. Never add a compiler feature, a
+diagnostic, or a `stdlib` module because it happens to be useful for one type.
  
 ## 4. House rules
  
@@ -227,7 +108,9 @@ happens to be useful for one type.
 - Don't share data across tasks without `Arc` + explicit synchronization; what
   goes through a channel is **moved**. `Rc`, `Cell`, `RefCell`, generators and
   closures without `move` stay in one task (`PACO-E0505`, spec §3). A struct that wraps a
-  raw pointer crosses only when marked `#[task_safe]`.
+  raw pointer crosses only when marked `#[task_safe]`. Only a closure written in
+  `Scope::spawn` may borrow, and only from outside its `scope` (spec §8).
+- Start tasks whose number comes from outside in a `scope` with a `limit`.
 - Don't build inheritance hierarchies; they don't exist. Share behavior via traits.
 - Prefer defining methods inside the `struct`. Use a separate `methods T {}`
   block **only** to extend a type from another module, and `methods T: Trait {}`
@@ -265,11 +148,14 @@ Ownership and borrowing (`paco-borrow`):
 - `PACO-E0504` — moving out of a borrow, a collection element or a closure
   capture; borrow it or `clone()` it.
 - `PACO-E0505` — a value that cannot cross into another task (a borrow, an
-  `Rc`/`Cell`/`RefCell`, a non-`move` closure); share it through `Arc`.
+  `Rc`/`Cell`/`RefCell`, a non-`move` closure); share it through `Arc`, or borrow it
+  from a task of a `scope`.
 - `PACO-E0601` — a borrow that outlives its owner.
 - `PACO-E0602` — a borrow stored in a holder that outlives its owner, or in the
   value it borrows from through a reference parameter.
-- `PACO-E0603` — an ambiguous returned reference lifetime; name it with `'a`.
+- `PACO-E0603` — a returned borrow whose lifetime is ambiguous, or that the
+  signature doesn't name; write `'a` on the parameter and on the return type. A
+  method's result follows `self` when nothing is written.
 - `PACO-E0604` — a borrow that conflicts with a live borrow of the same place, of
   one that contains it or of one inside it.
 - `PACO-E0605` — one call passing two conflicting borrows of one place.
@@ -283,24 +169,47 @@ Type, pattern and module errors:
 - `PACO-E0339` — arithmetic or ordering on `f8e4m3`/`f8e5m2`; widen first.
 - `PACO-E0371` — a struct or another type C has no register for, passed to C by
   value; pass a pointer.
+- `PACO-E0373` — an unknown word in `#[repr]`, a bad `align(N)`, or `packed` where
+  it cannot be.
+- `PACO-E0374` — a borrow of a packed struct's field, also by a `&self` method;
+  copy the field into a local first.
 - `PACO-E0375` — a `#[repr]` the type cannot have.
+- `PACO-E0377` — a `pub` function, method or field whose type mentions a type
+  that is not `pub`.
+- `PACO-E0378` — an `#[allow]` that doesn't name a lint, or is on something that
+  can't have one.
 - `PACO-E0401` — a `match` that does not cover every case.
 - `PACO-E1005` — the `module` declaration does not match the directory name;
   `paco fmt` fixes it.
 - `PACO-E1006` — two `use` declarations bind one name to different modules; use
   `as`.
+- `PACO-E1010` — a dependency that uses `extern` or `unsafe` and isn't in the `ffi`
+  list of `paco.mod`.
 
-Warnings:
+Warnings, each with the name `#[allow(name)]` takes:
 
-- `PACO-L0003` — an `extern` function called directly from a task instead of
+- `PACO-L0003`, `blocking_call_on_worker` — an `extern` function called directly from a task instead of
   inside `spawn_blocking`. The compiler cannot know which foreign functions
   block, so it warns rather than rejects
   ([RFC 0019, blocking calls](https://github.com/pacolang/rfcs/blob/main/text/0019-blocking-calls.md)).
-- `PACO-L0006` — an `extern` signature with a raw pointer to a struct that is
-  not `#[repr(C)]`.
+- `PACO-L0006`, `opaque_struct_pointer` — an `extern` signature with a raw pointer
+  to a struct that is not `#[repr(C)]`.
+- `PACO-L0007`, `unhandled_result` — a `Result` nobody looks at. Handle it, or
+  write `let _ = f();`.
+- `PACO-L0008`, `needless_move_self` — a method that takes `self` and only reads
+  it; take `&self`.
+- `PACO-L0009`, `string_byte_boundary` — a constant range of a constant string
+  that is out of range or splits a character, so `get` is always `None`.
+- `PACO-L0010`, `needless_unsafe` — an `unsafe` block with nothing in it that
+  needs one.
+- `PACO-L0011`, `unused_allow` — an `#[allow]` that silences nothing.
+- `PACO-L0012`, `emulated_float` — arithmetic on `f16` or `bf16`, which the
+  compiler emulates on every target; compute in `f32`.
 
-`#[allow]` is not implemented yet (#310); these diagnostics cannot be
-suppressed.
+`#[allow(name, ...)]` goes on a function, a method, a type, a trait, or a
+`methods` or `extern` block, and silences those lints inside it. An error can't be
+silenced. `paco check`, `build`, `run` and `test` fail on a warning with
+`--deny-warnings`.
 
 ### Diagnostic contract
 
@@ -330,7 +239,7 @@ command is in `docs/compiler/architecture.md` §17.3.
 ```paco
 module nn;
 
-use stdlib::math;
+use stdlib::string;
 use example.com/team/tensor as tensor;
 
 pub const EPS: f32 = 1e-6;
@@ -356,6 +265,15 @@ match h.join() {
     Ok(value)  => use_it(value),
     Err(panic) => log("task died: " + panic.message()),
 }
+```
+
+**Tasks that borrow, bounded and waited for** — `scope` returns once they have ended:
+
+```paco
+scope(|s| {
+    s.limit(8);
+    for part in &parts { s.spawn(move || handle(part)); }
+});
 ```
 
 **A channel** — `?` needs a `Result` context, so the producer is a real function

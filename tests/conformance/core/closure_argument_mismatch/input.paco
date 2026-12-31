@@ -1,0 +1,13 @@
+fn main() {
+    let f = |x: u8| x;
+    print(f(300));
+    print(f("a"));
+    print(f(1, 2));
+    let g = |x: Option<i64>| 2;
+    print(g(Some("a")));
+    print(g(Vec::new()));
+}
+
+fn wrong() -> Option<i64> {
+    Vec::new()
+}

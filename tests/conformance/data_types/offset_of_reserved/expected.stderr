@@ -1,0 +1,1 @@
+error[PACO-E0379] input.paco:3:1: `offset_of` is a prelude function whose argument is the name of a field; choose another name

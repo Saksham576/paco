@@ -1,0 +1,9 @@
+fn shorter<const N: i64>() -> i64 {
+    let a = [0; N - 5];
+    a.len()
+}
+
+fn main() {
+    let huge = [0; 5000000000];
+    print(huge[0] + shorter<3>());
+}

@@ -1,0 +1,3 @@
+struct Scope { n: i64, fn spawn(&self, f: fn() -> i64) -> i64 { f() + self.n } }
+fn scope(f: fn(&Scope) -> i64) -> i64 { let s = Scope { n: 1 }; f(&s) + f(&s) }
+fn main() { let mut k = 0; print(scope(|s| { let l = 2; s.spawn(|| { k += 1; l + k }) })) }

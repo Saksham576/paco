@@ -1,0 +1,41 @@
+module main;
+
+struct Noisy {
+    name: string,
+
+    fn drop(&mut self) {
+        print("drop " + self.name);
+    }
+}
+
+fn run<R>(f: fn(i64) -> R) -> R {
+    let noisy = Noisy { name: "run" };
+    f(1)
+}
+
+fn bound<R>(f: fn(i64) -> R) -> R {
+    let value = f(2);
+    value
+}
+
+fn failing() {
+    let held = Noisy { name: "held" };
+    run(|v| { panic("stop") });
+}
+
+fn main() {
+    print(run(|v| v + 1));
+    print(bound(|v| v * 2));
+    match (spawn failing()).join() {
+        Ok(_) => print("returned"),
+        Err(e) => print(e),
+    }
+    match (spawn also_failing()).join() {
+        Ok(_) => print("returned"),
+        Err(e) => print(e),
+    }
+}
+
+fn also_failing() {
+    bound(|v| { panic("stop again") });
+}

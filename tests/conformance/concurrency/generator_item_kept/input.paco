@@ -1,0 +1,33 @@
+module main;
+
+// An item borrowed from the generator itself must be let go before the next
+// one: the body may have dropped or changed what it lent.
+
+use stdlib::string;
+
+iter fn own() -> &i64 {
+    let x = 1;
+    yield &x;
+}
+
+iter fn drain_view(v: &mut Vec<string>) -> &string {
+    while v.len() > 0 {
+        yield &v[0];
+        let _ = v.remove(0);
+    }
+}
+
+fn kept_across_next(v: &mut Vec<string>) {
+    let mut g = own();
+    let a = g.next();
+    let b = g.next();
+    print(a.is_some());
+    print(b.is_some());
+    let mut d = drain_view(v);
+    let c = d.next();
+    let e = d.next();
+    print(c.is_some());
+    print(e.is_some());
+}
+
+fn main() {}

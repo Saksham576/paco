@@ -1,0 +1,6 @@
+error[PACO-E0314] input.paco:3:14: method `display` not found for `Plain`; `panic` requires one
+  note: `#[derive(Display)]` on `Plain` generates it
+error[PACO-E0340] input.paco:5:13: `unit` does not satisfy `Display`; `panic` requires it
+error[PACO-E0305] input.paco:7:12: panic expects at most 1 argument, found 2
+error[PACO-E0340] input.paco:9:27: `T` does not satisfy `Display`; `panic` requires it
+

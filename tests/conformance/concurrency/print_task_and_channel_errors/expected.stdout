@@ -1,0 +1,4 @@
+Ok(1)
+Err(boom)
+Err(receiving from a closed channel)
+sending on a closed channel

@@ -1,0 +1,14 @@
+struct T { n: i64 }
+enum E { A }
+
+struct Pair<T> { a: T }
+
+methods Pair<E> {
+    fn map<T>(self, value: T) -> T { value }
+}
+
+fn twice<T>(x: T) -> (T, T) { (x, x) }
+
+trait Read<E> { fn read(&self) -> E; }
+
+fn main() {}

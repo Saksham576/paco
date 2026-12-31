@@ -1,0 +1,11 @@
+module main;
+
+use stdlib::string;
+
+fn letters(text: string) -> string::CharsIter {
+    text.chars()
+}
+
+fn main() {
+    print(letters("a" + "b").next().unwrap());
+}

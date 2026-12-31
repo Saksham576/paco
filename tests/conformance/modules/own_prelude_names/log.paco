@@ -1,0 +1,7 @@
+module log;
+
+pub fn print(text: string) -> i64 { if text == "abc" { 3 } else { 6 } }
+
+pub fn int_to_string(n: i64) -> string { "log " + n.display() }
+
+pub fn both(n: i64) -> i64 { print(int_to_string(n)) }

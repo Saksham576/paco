@@ -151,7 +151,7 @@ fn signal(_status: ExitStatus) -> Option<i32> {
 }
 
 /// Runs a program and waits for it on the blocking pool, which suspends only
-/// the calling task.
+/// the calling task. Cancelling the task doesn't end the wait.
 ///
 /// # Safety
 /// `words` and `variables` must point to valid `[]string` descriptors, `dir`
@@ -173,8 +173,8 @@ pub unsafe extern "C" fn paco_rt_process_run(
         let stdin = (options & HAS_STDIN != 0).then(|| unsafe { (*stdin).bytes() }.to_vec());
         flush_stdout();
         let output = crate::runtime()
-            .spawn_blocking(move || run(command, stdin, options & CAPTURE != 0))
-            .join()
+            .run_blocking(move || run(command, stdin, options & CAPTURE != 0))
+            .join_through()
             .unwrap_or_else(|_| Err(ErrorKind::Other.into()))
             .map_err(|error| code_of(&error))?;
         let signal = signal(output.status);

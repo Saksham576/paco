@@ -1,0 +1,12 @@
+error[PACO-E0604] input.paco:5:14: cannot borrow `s` as mutable because it is already borrowed by `elem`
+  note at input.paco:4:16: first borrow is here
+  note at input.paco:6:12: borrow is still used here
+error[PACO-E0604] input.paco:12:15: cannot borrow `a` as mutable because it is already borrowed by `r1`
+  note at input.paco:11:14: first borrow is here
+  note at input.paco:13:11: borrow is still used here
+error[PACO-E0604] input.paco:17:15: cannot borrow `b` as mutable because it is already borrowed by `r2`
+  note at input.paco:16:14: first borrow is here
+  note at input.paco:18:5: borrow is still used here
+error[PACO-E0604] input.paco:22:15: cannot borrow `c` as shared because it is already borrowed by `r3`
+  note at input.paco:21:14: first borrow is here
+  note at input.paco:23:5: borrow is still used here

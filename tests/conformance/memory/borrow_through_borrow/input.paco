@@ -1,0 +1,87 @@
+module main;
+
+struct Inner {
+    items: Vec<i64>,
+    n: i64,
+
+    fn list(&self) -> &Vec<i64> { &self.items }
+}
+
+struct Outer {
+    inner: Inner,
+
+    fn inner(&self) -> &Inner { &self.inner }
+
+    fn inner_mut(&mut self) -> &mut Inner { &mut self.inner }
+
+    fn find(&self) -> Option<&Inner> { Some(&self.inner) }
+
+    fn by_local(&self) -> &Vec<i64> {
+        let inner = self.inner();
+        let same = inner;
+        let items = &same.items;
+        items
+    }
+
+    fn by_call(&self) -> &Vec<i64> { &self.inner().items }
+
+    fn by_calls(&self) -> &Vec<i64> { self.inner().list() }
+
+    fn by_option(&self) -> &Vec<i64> { &self.find().unwrap().items }
+
+    fn by_block(&self) -> &Vec<i64> {
+        let items = {
+            let inner = self.inner();
+            &inner.items
+        };
+        items
+    }
+
+    fn by_mut_local(&mut self) -> &mut Vec<i64> {
+        let inner = self.inner_mut();
+        &mut inner.items
+    }
+
+    fn by_mut_call(&mut self) -> &mut Vec<i64> { &mut self.inner_mut().items }
+}
+
+struct Holder<'a> { r: &'a Inner }
+
+fn held_by_value(h: Holder) -> &Vec<i64> { &h.r.items }
+
+fn held_by_borrow(h: &Holder) -> &Vec<i64> { &h.r.items }
+
+// The borrows copied out of `found` don't borrow `found`.
+fn longest(a: &Inner, n: i64) -> &Inner {
+    let mut found = Vec::new();
+    found.push(a);
+    let view = &found;
+    let mut best = found[0];
+    for inner in found.iter() {
+        if inner.n > n { best = *inner; }
+    }
+    if n > 5 { best = view[0]; }
+    best
+}
+
+fn main() {
+    let mut items = Vec::new();
+    items.push(7);
+    let mut o = Outer { inner: Inner { items: items, n: 1 } };
+    print(o.by_local().len());
+    o.by_mut_local().push(8);
+    print(o.by_call().len());
+    o.by_mut_call().push(9);
+    print(o.by_calls().len());
+    o.inner_mut().items.push(10);
+    print(o.by_option().len());
+    o.inner_mut().n = 5;
+    print(o.inner.n);
+    print(o.by_block().len());
+    for x in o.find().unwrap().items.iter() { print(*x); }
+    print(held_by_value(Holder { r: &o.inner }).len());
+    print(held_by_borrow(&Holder { r: &o.inner }).len());
+    print(longest(&o.inner, 2).n);
+    o.inner.items.push(11);
+    print(o.by_local().len());
+}

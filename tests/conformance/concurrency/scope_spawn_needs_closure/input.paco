@@ -1,0 +1,7 @@
+fn main() {
+    let words: Vec<i64> = Vec::new();
+    scope(|s| {
+        let f = || words.len();
+        s.spawn(f);
+    });
+}

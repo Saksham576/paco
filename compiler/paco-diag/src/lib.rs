@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use ariadne::Color;
-use paco_span::{SourceMap, Span};
+use paco_span::{FileId, SourceMap, Span};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Severity {
@@ -80,6 +80,7 @@ pub struct Diagnostic {
     notes: Vec<String>,
     suggestion: Option<Suggestion>,
     fixes: Vec<Fix>,
+    lint: Option<&'static str>,
 }
 
 impl Diagnostic {
@@ -102,7 +103,13 @@ impl Diagnostic {
             notes: Vec::new(),
             suggestion: None,
             fixes: Vec::new(),
+            lint: None,
         }
+    }
+
+    /// A warning that `#[allow(name)]` silences.
+    pub fn lint(code: impl Into<String>, name: &'static str, span: Span, message: impl Into<String>) -> Self {
+        Self { lint: Some(name), ..Self::new(code, Severity::Warning, span, message) }
     }
 
     pub fn error(code: impl Into<String>, span: Span, message: impl Into<String>) -> Self {
@@ -131,6 +138,11 @@ impl Diagnostic {
 
     pub fn suggestion(&self) -> Option<&Suggestion> {
         self.suggestion.as_ref()
+    }
+
+    /// The name of the lint this diagnostic is.
+    pub fn lint_name(&self) -> Option<&'static str> {
+        self.lint
     }
 
     pub fn fixes(&self) -> &[Fix] {
@@ -168,6 +180,8 @@ impl Diagnostic {
 pub struct Reporter {
     diagnostics: Vec<Diagnostic>,
     written_names: Vec<(String, String)>,
+    /// The files of other projects, whose lints are not this one's to fix.
+    quiet: Vec<FileId>,
 }
 
 impl Reporter {
@@ -182,7 +196,25 @@ impl Reporter {
     }
 
     pub fn push(&mut self, diagnostic: Diagnostic) {
-        self.diagnostics.push(diagnostic);
+        // A module can be checked more than once on the way to a binary.
+        let repeated = diagnostic.severity == Severity::Warning && self.diagnostics.contains(&diagnostic);
+        let quiet = diagnostic.lint.is_some() && self.quiet.contains(&diagnostic.primary.span.file_id());
+        if !repeated && !quiet {
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    /// Ignores the lints of `file` from now on.
+    pub fn ignore_lints_in(&mut self, file: FileId) {
+        self.quiet.push(file);
+    }
+
+    pub fn has_warnings(&self) -> bool {
+        self.diagnostics.iter().any(|diagnostic| diagnostic.severity == Severity::Warning)
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&Diagnostic) -> bool) {
+        self.diagnostics.retain(keep);
     }
 
     pub fn diagnostics(&self) -> &[Diagnostic] {
@@ -309,14 +341,15 @@ fn render_json(output: &mut String, sources: &SourceMap, diagnostic: &Diagnostic
     let _ = writeln!(
         output,
         "{{\"type\":\"diagnostic\",\"code\":{},\"severity\":{},\"message\":{},{},\"labels\":[{}],\"notes\":[{}],\
-         \"fixes\":[{}]}}",
+         \"fixes\":[{}]{}}}",
         json_string(&diagnostic.code),
         json_string(diagnostic.severity.as_str()),
         json_string(&diagnostic.primary.message),
         json_location(sources, diagnostic.primary.span),
         labels.join(","),
         notes.join(","),
-        fixes.join(",")
+        fixes.join(","),
+        diagnostic.lint.map(|name| format!(",\"lint\":{}", json_string(name))).unwrap_or_default()
     );
 }
 

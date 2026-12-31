@@ -1,0 +1,19 @@
+module main;
+
+struct Guard {
+    fn drop(&mut self) {
+        print("dropped");
+    }
+}
+
+iter fn failing() -> i64 {
+    let _g = Guard {};
+    yield 1;
+    panic("boom");
+}
+
+fn main() {
+    for x in failing() {
+        print(x);
+    }
+}

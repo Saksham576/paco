@@ -20,8 +20,9 @@ pub fn place_module(module: &mut Module) -> Vec<(Definition, usize)> {
 }
 
 /// Numbers the definitions the derives of a module made, as if they were at
-/// the end of `file`. They are all numbered in one call. Their positions stay as they are: they are those of the
-/// template and of what was spliced into it.
+/// the end of `file`. They are all numbered in one
+/// call. Their positions stay as they are: they are those of the template and
+/// of what was spliced into it.
 pub fn number_generated(items: &mut [Item], file: FileId) {
     let mut placer = Placer::new(file, Definition::FIRST_GENERATED);
     items.iter_mut().for_each(|item| placer.item(item));
@@ -30,9 +31,9 @@ pub fn number_generated(items: &mut [Item], file: FileId) {
 struct Placer {
     file: FileId,
     next_definition: u32,
-    /// The definition being numbered, `None` outside of one, and the byte of
-    /// the file where it starts.
-    definition: Option<(Definition, usize)>,
+    /// The definitions around the current node, the outermost first, and the
+    /// byte of the file where each starts.
+    open: Vec<(Definition, usize)>,
     next_node: u32,
     moves: bool,
     starts: Vec<(Definition, usize)>,
@@ -43,7 +44,7 @@ impl Placer {
         Self {
             file,
             next_definition: first_definition,
-            definition: None,
+            open: Vec::new(),
             next_node: 0,
             moves: false,
             starts: Vec::new(),
@@ -55,20 +56,27 @@ impl Placer {
         let definition = Definition::new(self.file, self.next_definition);
         self.next_definition += 1;
         let start = attrs.iter().map(|attr| attr.span.start()).chain([span.start()]).min().unwrap_or(0);
-        let outer = (self.definition.replace((definition, start)), std::mem::take(&mut self.next_node));
+        self.open.push((definition, start));
+        let outer = std::mem::take(&mut self.next_node);
         if self.moves {
             self.starts.push((definition, start));
         }
         self.span(span);
         self.attrs(attrs);
         members(self);
-        (self.definition, self.next_node) = outer;
+        self.open.pop();
+        self.next_node = outer;
     }
 
     fn span(&mut self, span: &mut Span) {
-        let Some((definition, start)) = self.definition else { return };
+        let Some(&(definition, _)) = self.open.last() else { return };
         if self.moves {
-            *span = span.placed_in(definition, start);
+            // The type that `Self` stands for in a method is written in the
+            // definition around the method.
+            let written_in = self.open.iter().rev().find(|(_, start)| *start <= span.start());
+            if let Some(&(definition, start)) = written_in {
+                *span = span.placed_in(definition, start);
+            }
         }
         *span = span.numbered(NodeId { definition, index: self.next_node });
         self.next_node += 1;
@@ -85,6 +93,7 @@ impl Placer {
                 consts,
                 assoc_types,
                 is_pub: _,
+                is_union: _,
                 attrs,
                 span,
             }) => self.define(span, attrs, |placer| {
@@ -123,8 +132,8 @@ impl Placer {
                     placer.members(&mut [], consts, assoc_types);
                 });
             }
-            Item::Methods(MethodsBlock { generics, target, trait_ref, methods, consts, assoc_types, span }) => {
-                self.define(span, &mut [], |placer| {
+            Item::Methods(MethodsBlock { generics, target, trait_ref, methods, consts, assoc_types, attrs, span }) => {
+                self.define(span, attrs, |placer| {
                     placer.generics(generics);
                     placer.ty(target);
                     trait_ref.iter_mut().for_each(|ty| placer.ty(ty));
@@ -176,8 +185,8 @@ impl Placer {
     }
 
     fn constant(&mut self, constant: &mut ConstDecl) {
-        let ConstDecl { name: _, ty, value, is_pub: _, span } = constant;
-        self.define(span, &mut [], |placer| {
+        let ConstDecl { name: _, ty, value, is_pub: _, attrs, span } = constant;
+        self.define(span, attrs, |placer| {
             placer.ty(ty);
             placer.expr(value);
         });
@@ -225,15 +234,29 @@ impl Placer {
     fn attrs(&mut self, attrs: &mut [Attribute]) {
         for Attribute { name: _, args, span } in attrs {
             self.span(span);
-            for arg in args {
-                match arg {
-                    AttributeArg::Literal(_, span)
-                    | AttributeArg::Path(_, span)
-                    | AttributeArg::Assign(_, _, span)
-                    | AttributeArg::AssignLiteral(_, _, span) => self.span(span),
-                    AttributeArg::Nested(attr) => self.attrs(std::slice::from_mut(attr)),
+            self.attr_args(args);
+        }
+    }
+
+    fn attr_args(&mut self, args: &mut [AttributeArg]) {
+        for arg in args {
+            match arg {
+                AttributeArg::Literal(_, span)
+                | AttributeArg::Path(_, span)
+                | AttributeArg::Assign(_, _, span)
+                | AttributeArg::AssignLiteral(_, _, span) => self.span(span),
+                AttributeArg::Call(_, args, span) => {
+                    self.span(span);
+                    self.attr_args(args);
                 }
+                AttributeArg::Nested(attr) => self.attrs(std::slice::from_mut(attr)),
             }
+        }
+    }
+
+    fn arg_names(&mut self, names: &mut [ArgName]) {
+        for ArgName { index: _, name: _, span } in names {
+            self.span(span);
         }
     }
 
@@ -264,8 +287,9 @@ impl Placer {
     }
 
     fn select_arm(&mut self, arm: &mut SelectArm) {
-        let SelectArm { operation, body, span } = arm;
+        let SelectArm { binding, operation, body, span } = arm;
         self.span(span);
+        binding.iter_mut().for_each(|binding| self.pat(binding));
         self.expr(operation);
         self.block(body);
     }
@@ -287,6 +311,34 @@ impl Placer {
 
     fn exprs(&mut self, exprs: &mut [Expr]) {
         exprs.iter_mut().for_each(|expr| self.expr(expr));
+    }
+
+    fn call(&mut self, call: &mut Expr) {
+        match call {
+            Expr::Call { callee, type_args, args, names, span } => {
+                self.span(span);
+                self.arg_names(names);
+                self.expr(callee);
+                type_args.iter_mut().for_each(|ty| self.ty(ty));
+                self.exprs(args);
+            }
+            Expr::MethodCall { receiver, method: _, name_span, type_args, args, names, span } => {
+                self.span(span);
+                self.span(name_span);
+                self.arg_names(names);
+                self.expr(receiver);
+                type_args.iter_mut().for_each(|ty| self.ty(ty));
+                self.exprs(args);
+            }
+            Expr::AssociatedCall { ty, function: _, name_span, args, names, called: _, span } => {
+                self.span(span);
+                self.span(name_span);
+                self.arg_names(names);
+                self.ty(ty);
+                self.exprs(args);
+            }
+            _ => unreachable!("`expr` passes on only calls"),
+        }
     }
 
     fn expr(&mut self, expr: &mut Expr) {
@@ -317,23 +369,7 @@ impl Placer {
                 self.expr(scrutinee);
                 arms.iter_mut().for_each(|arm| self.arm(arm));
             }
-            Expr::Call { callee, type_args, args, span } => {
-                self.span(span);
-                self.expr(callee);
-                type_args.iter_mut().for_each(|ty| self.ty(ty));
-                self.exprs(args);
-            }
-            Expr::MethodCall { receiver, method: _, type_args, args, span } => {
-                self.span(span);
-                self.expr(receiver);
-                type_args.iter_mut().for_each(|ty| self.ty(ty));
-                self.exprs(args);
-            }
-            Expr::AssociatedCall { ty, function: _, args, span } => {
-                self.span(span);
-                self.ty(ty);
-                self.exprs(args);
-            }
+            Expr::Call { .. } | Expr::MethodCall { .. } | Expr::AssociatedCall { .. } => self.call(expr),
             Expr::Binary { op: _, left, right, span } | Expr::Assign { target: left, value: right, op: _, span } => {
                 self.span(span);
                 self.expr(left);
@@ -383,9 +419,14 @@ impl Placer {
                 self.ty(ty);
                 fields.iter_mut().for_each(|(_, value)| self.expr(value));
             }
-            Expr::Tuple(items, span) => {
+            Expr::Tuple(items, span) | Expr::Array(items, span) => {
                 self.span(span);
                 self.exprs(items);
+            }
+            Expr::ArrayRepeat { value, len, span } => {
+                self.span(span);
+                self.expr(value);
+                self.ty(len);
             }
         }
     }
@@ -420,13 +461,15 @@ impl Placer {
     fn ty(&mut self, ty: &mut Ty) {
         match ty {
             Ty::Path(_, span)
-            | Ty::Dyn { trait_path: _, span }
             | Ty::Infer(span)
             | Ty::Never(span)
             | Ty::DynDim(span)
             | Ty::Expand(_, span)
             | Ty::Existential(_, span) => self.span(span),
-            Ty::Generic { path: _, args, span } | Ty::Tuple(args, span) => {
+            Ty::Generic { path: _, args, span }
+            | Ty::Dyn { trait_path: _, args, span }
+            | Ty::Tuple(args, span)
+            | Ty::Array(args, span) => {
                 self.span(span);
                 args.iter_mut().for_each(|arg| self.ty(arg));
             }

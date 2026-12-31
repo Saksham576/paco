@@ -1,0 +1,8 @@
+error[PACO-E0378] input.paco:1:9: no lint is named `no_such_lint`
+  note: the lints are `deprecated`, `blocking_call_on_worker`, `opaque_struct_pointer`, `unhandled_result`, `needless_move_self`, `string_byte_boundary`, `needless_unsafe`, `unused_allow`, `emulated_float`
+error[PACO-E0378] input.paco:4:9: `#[allow]` takes the name of a lint, as in `#[allow(unhandled_result)]`
+  note: the lints are `deprecated`, `blocking_call_on_worker`, `opaque_struct_pointer`, `unhandled_result`, `needless_move_self`, `string_byte_boundary`, `needless_unsafe`, `unused_allow`, `emulated_float`
+error[PACO-E0378] input.paco:7:1: `#[allow]` needs the name of a lint
+  note: the lints are `deprecated`, `blocking_call_on_worker`, `opaque_struct_pointer`, `unhandled_result`, `needless_move_self`, `string_byte_boundary`, `needless_unsafe`, `unused_allow`, `emulated_float`
+error[PACO-E0378] input.paco:11:5: `#[allow]` goes on a function, a method, a type, a trait or a block
+  note: the lints are `deprecated`, `blocking_call_on_worker`, `opaque_struct_pointer`, `unhandled_result`, `needless_move_self`, `string_byte_boundary`, `needless_unsafe`, `unused_allow`, `emulated_float`

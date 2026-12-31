@@ -1,0 +1,52 @@
+struct Limits { low: i64, high: i64 }
+
+struct Table {
+    size: i64,
+
+    const WIDTH: i64 = comptime { let bits = 5; bits * 2 };
+}
+
+const SIX: i64 = comptime { let a = 2; a * 3 };
+const UNUSED: i64 = comptime { let unused = 2; 6 };
+const SQUARES: i64 = comptime {
+    let mut total = 0;
+    for i in 0..5 {
+        let square = i * i;
+        total = total + square;
+    }
+    total
+};
+const NESTED: i64 = comptime {
+    let (a, b) = (SIX, 4);
+    let a = match b {
+        4 => { let doubled = a * 2; doubled + 1 }
+        other => other,
+    };
+    a * b
+};
+const LIMITS: Limits = comptime {
+    let low = 1;
+    Limits { low: low, high: low + SIX }
+};
+const NAME: string = comptime {
+    let parts = "pa";
+    parts + "co"
+};
+const GROWN: i64 = comptime {
+    let mut items = Vec::new();
+    items.push(4);
+    items.push(5);
+    let add = |x: i64| x + items.len();
+    add(1) + items[1]
+};
+
+fn main() {
+    print(SIX);
+    print(UNUSED);
+    print(SQUARES);
+    print(NESTED);
+    print(LIMITS.high - LIMITS.low);
+    print(NAME);
+    print(GROWN);
+    print(100 + SIX + SQUARES);
+}

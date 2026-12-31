@@ -1,0 +1,8 @@
+fn main() {
+    let h = scope(|s| s.spawn(|| 1));
+    let mut keep = None;
+    scope(|s| {
+        keep = Some(s.spawn(|| 1));
+    });
+    let nested = scope(|s| s.spawn(|| s.spawn(|| 1)).join().is_ok());
+}

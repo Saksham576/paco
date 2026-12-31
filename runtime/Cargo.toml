@@ -3,7 +3,7 @@ resolver = "3"
 members = ["paco-runtime", "paco-runtime-ffi"]
 
 [workspace.package]
-version = "0.1.0-beta.1"
+version = "0.1.0-rc.1"
 edition = "2024"
 repository = "https://github.com/pacolang/paco"
 license = "Apache-2.0"
@@ -11,7 +11,9 @@ license = "Apache-2.0"
 [workspace.dependencies]
 corosensei = "0.3.4"
 libm = "0.2.16"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 socket2 = "0.6.5"
+webpki-roots = "1.0.12"
 
 # Warnings fail CI (`-D warnings`). No baseline: existing violations are debt to fix.
 [workspace.lints.clippy]

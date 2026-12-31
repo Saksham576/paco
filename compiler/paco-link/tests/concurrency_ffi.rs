@@ -106,6 +106,7 @@ fn links_a_hand_built_object_calling_paco_rt_spawn_and_join() {
         target: &crate::link::native_target(),
         sysroot: None,
         debug: false,
+        strip: paco_link::Strip::None,
     })
     .expect("linking should succeed");
 

@@ -324,6 +324,28 @@ pub(super) fn check_captures_crossing(
     }
 }
 
+/// Checks what the closure of a `Scope::spawn` captures, which may borrow: that
+/// two tasks may use each value at once, and that its result may cross back.
+pub(super) fn check_scoped_captures(
+    body: &Expr,
+    span: Span,
+    program: &Program,
+    state: &OwnershipState,
+    reporter: &mut Reporter,
+) {
+    for (name, capture) in captures(body, program, state) {
+        if let Some(ty) = capture.ty {
+            let why = (capture.used_at, format!("the task captures `{name}` here"));
+            check_type_crossing(&ty, &name, span, Some(why), program, reporter);
+        }
+    }
+    if let Some(ty) = program.expr_types.get(body) {
+        let name = ty.name();
+        let why = (span, format!("the task returns `{name}`"));
+        check_type_crossing(ty, &name, span, Some(why), program, reporter);
+    }
+}
+
 /// Checks what a `move` closure captures: it owns all of it, and any task may
 /// run it.
 pub(super) fn check_move_captures(
@@ -339,7 +361,13 @@ pub(super) fn check_move_captures(
     }
     for (name, capture) in captures(body, program, state) {
         let direct = capture.borrow.or(capture.borrowed_self.then_some(true));
-        let holds_fn = capture.ty.as_ref().is_some_and(|ty| program.tasks.borrow().types.holds_borrow_or_fn(ty));
+        // A generator also holds what it was given, and `check_type_crossing`
+        // says that it stays in its task.
+        let holds_fn = capture.ty.as_ref().is_some_and(|ty| {
+            let types = &program.tasks.borrow().types;
+            let path = types.is_task_safe(ty, &mut HashSet::new()).err();
+            types.holds_borrow_or_fn(ty) && path.is_none_or(|path| path.kind != UnsafeKind::Generator)
+        });
         if direct.is_some() || holds_fn {
             let (reason, note) = match direct {
                 Some(true) => ("it is a borrow", "capture an owned value, such as a `clone()` or an `Arc`"),

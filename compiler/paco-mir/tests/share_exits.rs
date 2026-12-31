@@ -63,7 +63,9 @@ fn drops_by_path(body: &Body) -> Vec<Vec<Local>> {
                 pending.extend(targets.iter().map(|(_, target)| (*target, dropped.clone())));
                 pending.push((*otherwise, dropped));
             }
-            Terminator::Call { resume, .. } | Terminator::CallIndirect { resume, .. } => {
+            Terminator::Call { resume, .. }
+            | Terminator::CallIndirect { resume, .. }
+            | Terminator::Yield { resume, .. } => {
                 pending.push((*resume, dropped));
             }
             Terminator::Unreachable => {}

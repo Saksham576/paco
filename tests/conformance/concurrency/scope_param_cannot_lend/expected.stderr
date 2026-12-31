@@ -1,0 +1,5 @@
+error[PACO-E0505] input.paco:3:13: only a closure written inside the `scope(|s| ..)` that opened the scope may borrow
+  note: this function's locals may be gone before the task ends; write `move` on the closure
+error[PACO-E0505] input.paco:11:21: only a closure written inside the `scope(|s| ..)` that opened the scope may borrow
+  note: this function's locals may be gone before the task ends; write `move` on the closure
+

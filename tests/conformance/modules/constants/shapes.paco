@@ -1,0 +1,33 @@
+comptime fn area(w: i64, h: i64) -> i64 { w * h }
+
+const BASE: i64 = 5;
+pub const LIMIT: i64 = BASE + 1;
+pub const AREA: i64 = area(LIMIT, 7);
+const HIDDEN: i64 = 4;
+pub const NAME: string = comptime { let a = "sha"; a + "pes" };
+
+pub struct Point { pub x: i64, pub y: i64 }
+
+methods Point {
+    pub const ORIGIN: Self = comptime { Self { x: 0, y: BASE } };
+    const SECRET: i64 = 1;
+    pub fn moved(&self) -> Point { Self { x: self.x + Self::ORIGIN.y, y: Self::SECRET } }
+}
+
+pub enum Level {
+    Low,
+    High,
+
+    pub const COUNT: i64 = 2;
+}
+
+pub struct Grid<T> {
+    pub items: Vec<T>,
+
+    pub const RANK: i64 = 2;
+
+    pub fn empty() -> Grid<T> { Self { items: Vec::new() } }
+    pub fn rank(&self) -> i64 { Self::RANK }
+}
+
+pub fn hidden() -> i64 { HIDDEN + Point::SECRET }

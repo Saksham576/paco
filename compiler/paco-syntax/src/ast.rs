@@ -9,14 +9,28 @@ use paco_span::{Node, NodeId, Span};
 /// of source code.
 pub const FOR_ITER_METHOD: &str = "$iter";
 
+/// The method that `value(args)` calls when `value` is not a function.
+pub const CALL_METHOD: &str = "call";
+
 /// The prelude types `a..b` and `a..=b` build, through their `new`.
 pub const RANGE_TYPE: &str = "Range";
 pub const RANGE_INCLUSIVE_TYPE: &str = "RangeInclusive";
+
+/// Begins the name of the iterator that a `for` loop steps through.
+pub const FOR_CURSOR_PREFIX: &str = "$paco_for_iter_";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
     pub name: Option<ModuleDecl>,
     pub items: Vec<Item>,
+    pub span: Span,
+}
+
+/// The name in front of a call's argument `index`, as in `f(capacity: 8)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArgName {
+    pub index: usize,
+    pub name: String,
     pub span: Span,
 }
 
@@ -94,6 +108,8 @@ pub enum AttributeArg {
     Assign(String, Vec<String>, Span),
     /// `key = literal`, as in `#[link(name = "m")]`.
     AssignLiteral(String, Literal, Span),
+    /// `name(args)`, as in `#[repr(align(64))]`.
+    Call(String, Vec<AttributeArg>, Span),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +128,7 @@ pub struct ConstDecl {
     pub ty: Ty,
     pub value: Expr,
     pub is_pub: bool,
+    pub attrs: Vec<Attribute>,
     pub span: Span,
 }
 
@@ -183,6 +200,9 @@ impl PartialEq<&str> for GenericParam {
     }
 }
 
+/// The prelude function whose argument is the bare name of a field.
+pub const OFFSET_OF: &str = "offset_of";
+
 pub fn has_derive(attrs: &[Attribute], name: &str) -> bool {
     attrs
         .iter()
@@ -244,8 +264,17 @@ pub struct StructDecl {
     /// `type Name = Ty;` members, e.g. `Differentiable`'s `Tangent`.
     pub assoc_types: Vec<AssocTypeDecl>,
     pub is_pub: bool,
+    /// Declared with `union`: every field is at offset 0.
+    pub is_union: bool,
     pub attrs: Vec<Attribute>,
     pub span: Span,
+}
+
+impl StructDecl {
+    /// Whether a value is duplicated by copying its bytes.
+    pub fn is_copy(&self) -> bool {
+        self.is_union || has_derive(&self.attrs, "Copy")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -361,6 +390,7 @@ pub struct MethodsBlock {
     pub consts: Vec<ConstDecl>,
     /// `type Name = Ty;` members, which only a qualified block may have.
     pub assoc_types: Vec<AssocTypeDecl>,
+    pub attrs: Vec<Attribute>,
     pub span: Span,
 }
 
@@ -492,19 +522,29 @@ pub enum Expr {
         callee: Box<Expr>,
         type_args: Vec<Ty>,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
         span: Span,
     },
     MethodCall {
         receiver: Box<Expr>,
         method: String,
+        /// Where `method` is written.
+        name_span: Span,
         type_args: Vec<Ty>,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
         span: Span,
     },
+    /// `T::name(args)`, or the path `T::name` when `called` is false: a unit
+    /// variant or a constant.
     AssociatedCall {
         ty: Ty,
         function: String,
+        /// Where `function` is written.
+        name_span: Span,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
+        called: bool,
         span: Span,
     },
     Binary {
@@ -596,6 +636,14 @@ pub enum Expr {
     },
     /// `(a, b)`; `()` is the unit value.
     Tuple(Vec<Expr>, Span),
+    /// `[a, b, c]`
+    Array(Vec<Expr>, Span),
+    /// `[value; len]`, whose length is written like that of a `[T; N]`.
+    ArrayRepeat {
+        value: Box<Expr>,
+        len: Box<Ty>,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -613,11 +661,48 @@ pub struct ClosureParam {
     pub span: Span,
 }
 
+/// `binding = operation => body`, one arm of a `select`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectArm {
+    /// A name or `_`; `None` when the arm has no `=`.
+    pub binding: Option<Pat>,
     pub operation: Expr,
     pub body: Block,
     pub span: Span,
+}
+
+/// What a `select` arm waits for.
+#[derive(Clone, Copy, Debug)]
+pub enum SelectOperation<'a> {
+    Recv {
+        receiver: &'a Expr,
+    },
+    Send {
+        sender: &'a Expr,
+        value: &'a Expr,
+    },
+    /// `timeout(limit)`, which is part of the `select` syntax and not a call.
+    Timeout {
+        limit: &'a Expr,
+    },
+}
+
+impl SelectArm {
+    /// `None` when the operation has none of the three forms.
+    pub fn waits_for(&self) -> Option<SelectOperation<'_>> {
+        match &self.operation {
+            Expr::MethodCall { receiver, method, args, .. } => match (method.as_str(), args.as_slice()) {
+                ("recv", []) => Some(SelectOperation::Recv { receiver }),
+                ("send", [value]) => Some(SelectOperation::Send { sender: receiver, value }),
+                _ => None,
+            },
+            Expr::Call { callee, args, .. } if self.binding.is_none() => match (callee.as_ref(), args.as_slice()) {
+                (Expr::Ident(name, _), [limit]) if name == "timeout" => Some(SelectOperation::Timeout { limit }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -776,6 +861,8 @@ pub enum Ty {
     },
     Tuple(Vec<Ty>, Span),
     Slice(Box<Ty>, Span),
+    /// `[T; N]`: the element type, then the length as a const generic argument.
+    Array(Vec<Ty>, Span),
     Borrow {
         mutable: bool,
         lifetime: Option<String>,
@@ -789,6 +876,7 @@ pub enum Ty {
     },
     Dyn {
         trait_path: Vec<String>,
+        args: Vec<Ty>,
         span: Span,
     },
     Fn {
@@ -1034,11 +1122,12 @@ pub fn walk_expr<V: Visit + ?Sized>(visitor: &mut V, expr: &Expr) {
             }
         }
         Expr::Borrow { expr, .. } => visitor.visit_expr(expr),
-        Expr::Tuple(items, _) => {
+        Expr::Tuple(items, _) | Expr::Array(items, _) => {
             for item in items {
                 visitor.visit_expr(item);
             }
         }
+        Expr::ArrayRepeat { value, .. } => visitor.visit_expr(value),
         Expr::Try { expr, .. } => visitor.visit_expr(expr),
         Expr::Cast { expr, .. } => visitor.visit_expr(expr),
     }
@@ -1158,7 +1247,9 @@ fn walk_generics_mut<V: MutVisit + ?Sized>(visitor: &mut V, generics: &mut [Gene
 /// The types `ty` is made of.
 pub fn walk_ty_mut<V: MutVisit + ?Sized>(visitor: &mut V, ty: &mut Ty) {
     match ty {
-        Ty::Generic { args, .. } | Ty::Tuple(args, _) => args.iter_mut().for_each(|arg| visitor.visit_ty_mut(arg)),
+        Ty::Generic { args, .. } | Ty::Dyn { args, .. } | Ty::Tuple(args, _) | Ty::Array(args, _) => {
+            args.iter_mut().for_each(|arg| visitor.visit_ty_mut(arg));
+        }
         Ty::Slice(ty, _) | Ty::Borrow { ty, .. } | Ty::RawPointer { ty, .. } | Ty::AssocBinding(_, ty, _) => {
             visitor.visit_ty_mut(ty);
         }
@@ -1169,13 +1260,7 @@ pub fn walk_ty_mut<V: MutVisit + ?Sized>(visitor: &mut V, ty: &mut Ty) {
             }
         }
         Ty::Const(expr, _) | Ty::Splice(expr, _) => visitor.visit_expr_mut(expr),
-        Ty::Path(..)
-        | Ty::Dyn { .. }
-        | Ty::Infer(_)
-        | Ty::Never(_)
-        | Ty::DynDim(_)
-        | Ty::Expand(..)
-        | Ty::Existential(..) => {}
+        Ty::Path(..) | Ty::Infer(_) | Ty::Never(_) | Ty::DynDim(_) | Ty::Expand(..) | Ty::Existential(..) => {}
     }
 }
 
@@ -1290,6 +1375,7 @@ pub fn walk_expr_mut<V: MutVisit + ?Sized>(visitor: &mut V, expr: &mut Expr) {
         },
         Expr::Select { arms, default, .. } => {
             for arm in arms {
+                arm.binding.iter_mut().for_each(|binding| visitor.visit_pat_mut(binding));
                 visitor.visit_expr_mut(&mut arm.operation);
                 walk_block_mut(visitor, &mut arm.body);
             }
@@ -1304,13 +1390,14 @@ pub fn walk_expr_mut<V: MutVisit + ?Sized>(visitor: &mut V, expr: &mut Expr) {
                 visitor.visit_expr_mut(value);
             }
         }
-        Expr::Borrow { expr, .. } => visitor.visit_expr_mut(expr),
-        Expr::Tuple(items, _) => {
-            for item in items {
-                visitor.visit_expr_mut(item);
-            }
+        Expr::Tuple(items, _) | Expr::Array(items, _) => {
+            items.iter_mut().for_each(|item| visitor.visit_expr_mut(item));
         }
-        Expr::Try { expr, .. } => visitor.visit_expr_mut(expr),
+        Expr::ArrayRepeat { value, len, .. } => {
+            visitor.visit_expr_mut(value);
+            visitor.visit_ty_mut(len);
+        }
+        Expr::Borrow { expr, .. } | Expr::Try { expr, .. } => visitor.visit_expr_mut(expr),
         Expr::Cast { expr, ty, .. } => {
             visitor.visit_expr_mut(expr);
             visitor.visit_ty_mut(ty);
@@ -1333,7 +1420,7 @@ pub fn visit_template_ty_splices(body: &QuoteBody, f: &mut dyn FnMut(&Expr)) {
         fn ty(&mut self, ty: &Ty) {
             match ty {
                 Ty::Splice(inner, _) => (self.0)(inner),
-                Ty::Generic { args, .. } | Ty::Tuple(args, _) => {
+                Ty::Generic { args, .. } | Ty::Tuple(args, _) | Ty::Array(args, _) => {
                     for arg in args {
                         self.ty(arg);
                     }

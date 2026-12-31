@@ -1,0 +1,17 @@
+module main;
+
+enum Tree<T> {
+    Leaf,
+    Node(T),
+}
+
+fn main() {
+    let a = None;
+    let b = &None;
+    let c = Err("bad");
+    let d = Tree::Leaf;
+    let (e, f) = (None, 2);
+    let mut g = None;
+    g = Some(1);
+    g = Some("one");
+}

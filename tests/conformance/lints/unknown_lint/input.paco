@@ -1,0 +1,15 @@
+#[allow(no_such_lint)]
+fn a() {}
+
+#[allow("PACO-L0007")]
+fn b() {}
+
+#[allow]
+fn c() {}
+
+struct S {
+    #[allow(unhandled_result)]
+    x: i64,
+}
+
+fn main() {}

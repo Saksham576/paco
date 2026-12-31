@@ -1,0 +1,70 @@
+struct Item {
+    id: i64,
+
+    fn drop(&mut self) {
+        print("drop " + self.id.display());
+    }
+}
+
+fn make(id: i64) -> Item {
+    print("make " + id.display());
+    Item { id: id }
+}
+
+fn stop(receiver: Receiver<Item>) {}
+
+/// `out` is full, so `item` stays here.
+fn kept(out: &Sender<Item>, inp: &Receiver<i64>, item: Item) {
+    select {
+        r = out.send(item) => print("sent"),
+        v = inp.recv() => print("kept " + item.id.display()),
+    }
+    print("after");
+}
+
+fn main() {
+    let (out, held) = channel<Item>(capacity: 1);
+    let (tick, inp) = channel<i64>(capacity: 4);
+    let _ = out.send(Item { id: 1 });
+    let _ = tick.send(7);
+    kept(&out, &inp, Item { id: 2 });
+
+    // Offered on each turn, moved once.
+    let _ = tick.send(1);
+    let _ = tick.send(2);
+    let item = Item { id: 3 };
+    loop {
+        select {
+            r = out.send(item) => {
+                print("sent " + r.is_ok().display());
+                break;
+            }
+            v = inp.recv() => {
+                let turn = v.unwrap_or(0);
+                print("turn " + turn.display() + " with " + item.id.display());
+                if turn == 2 {
+                    let _ = held.recv();
+                }
+            }
+        }
+    }
+
+    // A value built for the arm is dropped once, sent or not.
+    select {
+        out.send(make(4)) => print("sent"),
+        default => print("full"),
+    }
+    let _ = held.recv();
+    select {
+        _ = out.send(make(5)) => print("sent"),
+        default => print("full"),
+    }
+
+    // A closed channel takes the value and drops it.
+    let last = Item { id: 6 };
+    stop(held);
+    select {
+        r = out.send(last) => print(r.is_err()),
+    }
+    print("end");
+}

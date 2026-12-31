@@ -1,0 +1,80 @@
+module main;
+
+struct Guard<'a> {
+    p: &'a mut i64,
+
+    fn drop(&mut self) { *self.p = 5; }
+}
+
+struct Holder {
+    g: Generator<i64>,
+}
+
+iter fn hold(n: &mut i64) -> i64 {
+    let guard = Guard { p: n };
+    yield 1;
+    yield 2;
+}
+
+iter fn each(v: &Vec<i64>) -> i64 {
+    for x in v { yield *x; }
+}
+
+iter fn count(n: i64) -> i64 {
+    yield n;
+}
+
+fn read() -> i64 {
+    let mut n = 1;
+    let mut g = hold(&mut n);
+    print(g.next());
+    n
+}
+
+fn dangling() -> Generator<i64> {
+    let mut v = Vec::new();
+    v.push(1);
+    each(&v)
+}
+
+fn in_values() {
+    let mut a = 1;
+    let holder = Holder { g: hold(&mut a) };
+    print(a);
+    let mut b = 1;
+    let pairs = hold(&mut b).enumerate();
+    print(b);
+    let mut c = 1;
+    let mut kept = Vec::new();
+    kept.push(hold(&mut c));
+    print(c);
+}
+
+fn assigned() {
+    let mut n = 1;
+    let mut g = count(3);
+    g = hold(&mut n);
+    print(n);
+}
+
+fn declared_after() {
+    let mut kept = Vec::new();
+    let mut n = 1;
+    kept.push(hold(&mut n));
+}
+
+fn changed() {
+    let mut v = Vec::new();
+    v.push(1);
+    let mut g = each(&v);
+    print(g.next());
+    v.push(3);
+}
+
+fn hidden() {
+    let cell = RefCell::new(count(1));
+}
+
+fn main() {
+    print(read());
+}

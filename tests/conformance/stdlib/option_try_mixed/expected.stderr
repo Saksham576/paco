@@ -1,0 +1,7 @@
+error[PACO-E0323] input.paco:2:13: `?` on an `Option` can only be used in a function returning `Option<U>`
+  note: `ok_or(err)` turns an `Option` into a `Result`
+error[PACO-E0323] input.paco:7:10: `?` on a `Result` can only be used in a function returning `Result<U, E>`
+  note: `ok()` turns a `Result` into an `Option` and discards the error
+error[PACO-E0323] input.paco:11:5: `?` on an `Option` can only be used in a function returning `Option<U>`
+error[PACO-E0322] input.paco:15:10: `?` requires a `Result<T, E>` or `Option<T>` operand, found i64
+

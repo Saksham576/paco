@@ -1,0 +1,18 @@
+fn main() {
+    scope(|s| {
+        s.spawn(|| {
+            let mine: Vec<i64> = Vec::new();
+            s.spawn(|| mine.len());
+        });
+        s.spawn(|| {
+            let mine: Vec<i64> = Vec::new();
+            s.spawn(|| mine.len());
+            loop {}
+        });
+        scope(|t| {
+            s.spawn(|| {
+                t.spawn(|| 1);
+            });
+        });
+    });
+}

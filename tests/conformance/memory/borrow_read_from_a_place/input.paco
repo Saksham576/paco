@@ -1,0 +1,65 @@
+module main;
+
+struct Holder<'a> { r: &'a Vec<i64> }
+
+fn wrap(r: &Vec<i64>) -> Holder { Holder { r: r } }
+
+fn same(h: &Holder) -> &Holder { h }
+
+fn from_field() {
+    let mut v = Vec::new();
+    let h = wrap(&v);
+    let r = h.r;
+    v.push(1);
+    print(r.len());
+}
+
+fn from_borrowed() {
+    let mut v = Vec::new();
+    let h = wrap(&v);
+    let g = &h;
+    let r = g.r;
+    v.push(1);
+    print(r.len());
+}
+
+fn from_call() {
+    let mut v = Vec::new();
+    let r = wrap(&v).r;
+    v.push(1);
+    print(r.len());
+}
+
+fn from_returned() {
+    let mut v = Vec::new();
+    let h = wrap(&v);
+    let r = same(&h).r;
+    v.push(1);
+    print(r.len());
+}
+
+fn from_element() {
+    let mut v = Vec::new();
+    let mut list = Vec::new();
+    list.push(&v);
+    let r = list[0];
+    v.push(1);
+    print(r.len());
+}
+
+fn from_deref() {
+    let mut v = Vec::new();
+    let r = &v;
+    let rr = &r;
+    let copy = *rr;
+    v.push(1);
+    print(copy.len());
+}
+
+fn escapes() -> &Vec<i64> {
+    let v = Vec::new();
+    let h = wrap(&v);
+    h.r
+}
+
+fn main() {}

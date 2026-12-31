@@ -109,6 +109,7 @@ pub fn link(objects: &[PathBuf], output: &std::path::Path) -> Result<(), String>
         target: &native_target(),
         sysroot: None,
         debug: false,
+        strip: paco_link::Strip::None,
     })
 }
 

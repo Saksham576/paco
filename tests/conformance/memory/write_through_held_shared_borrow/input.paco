@@ -1,0 +1,17 @@
+module main;
+
+struct Inner { items: Vec<i64>, n: i64 }
+
+struct Holder<'a> { r: &'a Inner }
+
+fn main() {
+    let o = Inner { items: Vec::new(), n: 1 };
+    let mut h = Holder { r: &o };
+    h.r.n = 5;
+    h.r.items.push(5);
+    let items = &mut h.r.items;
+    let mut list = Vec::new();
+    list.push(&o);
+    list[0].n = 7;
+    list[0].items.push(7);
+}

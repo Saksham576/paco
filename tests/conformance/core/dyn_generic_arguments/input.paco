@@ -1,0 +1,23 @@
+trait Source<T> {
+    fn get(&self) -> T;
+}
+
+trait Plain {
+    fn id(&self) -> i64;
+}
+
+trait Typed {
+    type Item;
+
+    fn id(&self) -> i64;
+}
+
+fn borrowed(x: &dyn Source<i64>) {}
+
+fn boxed(x: Box<dyn Source<Vec<i64>>>) {}
+
+fn extra(x: &dyn Plain<i64>) {}
+
+fn fixed(x: &dyn Typed<Item = i64>) {}
+
+fn main() {}

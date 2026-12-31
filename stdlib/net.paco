@@ -1,6 +1,10 @@
 module net;
 
 use stdlib::io;
+use stdlib::time;
+
+/// About 292 years, in nanoseconds.
+const LONGEST: i64 = 9223372036854775807;
 
 /// A failed network operation: its kind, and the operating system's
 /// message, such as `Address in use (os error 98)`.
@@ -17,7 +21,13 @@ fn error(code: i64) -> NetError {
 /// the operating system pick a free one; `Listener::port` says which. A
 /// port outside 0 to 65535 is an `InvalidInput` error.
 pub fn listen(port: i64) -> Result<Listener, NetError> {
-    match rt_tcp_listen(port) {
+    listen_on(&"0.0.0.0", port)
+}
+
+/// Listens as `listen` does, on one address only: an IPv4 literal or an
+/// IPv6 one without brackets. At `127.0.0.1` only this machine can connect.
+pub fn listen_on(address: &string, port: i64) -> Result<Listener, NetError> {
+    match rt_tcp_listen(address, port) {
         Ok(handle) => Result::Ok(Listener { handle: handle }),
         Err(code) => Result::Err(error(code)),
     }
@@ -29,7 +39,13 @@ pub fn listen(port: i64) -> Result<Listener, NetError> {
 /// `ConnectionRefused`, a name that does not resolve is `NotFound`, and a
 /// port outside 1 to 65535 or an empty host is `InvalidInput`.
 pub fn connect(host: &string, port: i64) -> Result<Stream, NetError> {
-    match rt_tcp_connect(host, port) {
+    connect_timeout(host, port, time::Duration::nanos(LONGEST as u64))
+}
+
+/// Connects as `connect` does, giving up after `limit`, which covers the
+/// name lookup and every address tried, with a `TimedOut` error.
+pub fn connect_timeout(host: &string, port: i64, limit: time::Duration) -> Result<Stream, NetError> {
+    match rt_tcp_connect(host, port, limit.as_nanos()) {
         Ok(handle) => Result::Ok(Stream { handle: handle }),
         Err(code) => Result::Err(error(code)),
     }
@@ -51,6 +67,13 @@ pub struct Listener {
             Ok(handle) => Result::Ok(Stream { handle: handle }),
             Err(code) => Result::Err(error(code)),
         }
+    }
+
+    /// Stops accepting: every `accept` from now on, and those already
+    /// waiting, is a `NotConnected` error. The port is free again once the
+    /// listener is dropped.
+    pub fn close(&self) {
+        rt_tcp_stop_listening(&self.handle)
     }
 }
 
@@ -91,5 +114,43 @@ pub struct Stream {
     /// Writes all of `text`'s bytes.
     pub fn write_string(&self, text: &string) -> Result<(), NetError> {
         self.write(&string_to_bytes(text))
+    }
+
+    /// Gives everything done on the connection from now on, together,
+    /// `limit` to finish. Past it, a read, a write or `start_tls` is a
+    /// `TimedOut` error, until the next `set_deadline` or `clear_deadline`.
+    /// An operation that is already waiting keeps the deadline it began with.
+    pub fn set_deadline(&self, limit: time::Duration) {
+        let nanos = limit.as_nanos();
+        rt_tcp_set_deadline(&self.handle, if nanos > LONGEST as u64 { LONGEST } else { nanos as i64 })
+    }
+
+    /// Takes the deadline away.
+    pub fn clear_deadline(&self) {
+        rt_tcp_set_deadline(&self.handle, -1)
+    }
+
+    /// Closes the connection in both directions. Everything done on it from
+    /// now on, and what other tasks are waiting for on it, is a
+    /// `NotConnected` error.
+    pub fn close(&self) {
+        rt_tcp_close(&self.handle)
+    }
+
+    /// Makes the connection a TLS one, as the client of the server `host`:
+    /// what is read and written from then on is encrypted. It speaks TLS 1.2
+    /// and 1.3, and always checks that the server's certificate is valid and
+    /// is for `host`. A certificate that isn't is an `InvalidData` error whose
+    /// message says why. The trusted roots are Mozilla's, or those in the PEM
+    /// file that the environment variable `SSL_CERT_FILE` names.
+    ///
+    /// An error closes the connection, so nothing goes out in the clear. One the peer ends
+    /// without saying so is an `UnexpectedEof` error and not the empty result
+    /// a plain one gives, since somebody else could have cut it.
+    pub fn start_tls(&self, host: &string) -> Result<(), NetError> {
+        match rt_tls_start(&self.handle, host) {
+            Ok(_) => Result::Ok(()),
+            Err(code) => Result::Err(error(code)),
+        }
     }
 }

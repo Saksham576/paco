@@ -1,0 +1,25 @@
+module main;
+
+trait Named {
+    fn name(&self) -> &string;
+}
+
+struct Dog {
+    name: string,
+}
+
+methods Dog: Named {
+    fn name(&self) -> &string {
+        &self.name
+    }
+}
+
+fn dangling() -> &string {
+    let dog = Dog { name: "a" + "b" };
+    let named: &dyn Named = &dog;
+    named.name()
+}
+
+fn main() {
+    print(dangling());
+}

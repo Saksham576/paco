@@ -1,0 +1,74 @@
+module main;
+
+struct Bag<T> {
+    items: Vec<T>,
+
+    iter fn each(&self) -> &T {
+        for item in &self.items {
+            yield item;
+        }
+    }
+
+    iter fn into_items(self) -> T {
+        for item in self.items {
+            yield item;
+        }
+    }
+
+    iter fn paired<U: Clone>(&self, other: U) -> (&T, U) {
+        for item in &self.items {
+            yield (item, other.clone());
+        }
+    }
+}
+
+iter fn each<T>(items: Vec<T>) -> T {
+    for item in items {
+        yield item;
+    }
+}
+
+iter fn mapped<T, U>(items: Vec<T>, change: fn(T) -> U) -> U {
+    for item in items {
+        yield change(item);
+    }
+}
+
+fn words() -> Vec<string> {
+    let mut words = Vec::new();
+    words.push("a" + "b");
+    words.push("c" + "d");
+    words
+}
+
+fn numbers() -> Vec<i64> {
+    let mut numbers = Vec::new();
+    numbers.push(4);
+    numbers.push(5);
+    numbers
+}
+
+fn main() {
+    let bag = Bag { items: words() };
+    for word in bag.each() {
+        print(word);
+    }
+    for (word, n) in bag.paired(3) {
+        print(word);
+        print(n);
+    }
+    for word in bag.into_items() {
+        print(word);
+    }
+    for word in each(words()) {
+        print(word);
+    }
+    for n in each(numbers()) {
+        print(n);
+    }
+    for text in mapped(numbers(), |n| n.to_string() + "!") {
+        print(text);
+    }
+    let mut unfinished = each(words());
+    print(unfinished.next().unwrap());
+}

@@ -1,0 +1,19 @@
+fn first(values: &mut Vec<i64>) -> &mut i64 {
+    &mut values[0]
+}
+
+fn grow(values: &mut Vec<i64>) -> i64 {
+    for i in 0..100 {
+        values.push(i);
+    }
+    7
+}
+
+fn main() {
+    let mut values: Vec<i64> = Vec::new();
+    values.push(1);
+    *first(&mut values) = grow(&mut values);
+    *first(&mut values) += grow(&mut values);
+    let mut counts: Map<string, i64> = Map::new();
+    *counts.get_or_insert("a", 0) += counts.len();
+}

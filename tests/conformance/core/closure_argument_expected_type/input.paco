@@ -1,0 +1,59 @@
+trait Shape {
+    fn area(&self) -> i64;
+}
+
+struct Square {
+    side: i64,
+
+    fn area(&self) -> i64 { self.side * self.side }
+}
+
+struct Holder { run: move fn(u8, Option<string>) -> i64 }
+
+fn apply(f: fn(f32) -> f32) -> f32 {
+    f(1.5)
+}
+
+fn generic<T: Display>(value: T, f: fn(Option<T>) -> i64) -> i64 {
+    f(None) + f(Some(value))
+}
+
+fn main() {
+    let f = |x: u8| x;
+    print(f(1));
+    print(f(1 + 2));
+    let g = |x: Option<i64>| match x {
+        Some(n) => n,
+        None => 2,
+    };
+    print(g(None));
+    print(g(Some(5)));
+    let count = |v: Vec<string>| v.len();
+    print(count(Vec::new()));
+    let pair = |p: (u8, Option<i64>), r: &Option<i64>| match p {
+        (n, None) => n,
+        _ => 0 as u8,
+    };
+    print(pair((9, None), &None));
+    let area = |s: &dyn Shape| s.area();
+    print(area(&Square { side: 3 }));
+    let own = |s: Box<dyn Shape>| s.area();
+    print(own(Box::new(Square { side: 4 })));
+    let twice = |h: fn(u8) -> u8| h(h(200));
+    print(twice(|x| x / 2));
+    let holder = Holder { run: move |n: u8, s: Option<string>| if s.is_none() { n as i64 } else { 0 } };
+    print((holder.run)(7, None));
+    print(apply(|x| x * 2.0));
+    print(generic("a", |o: Option<string>| if o.is_none() { 1 } else { 10 }));
+    let late = |x| x;
+    print(late(3));
+    print(open());
+}
+
+fn open() -> i64 {
+    let mut names = Vec::new();
+    let len = |v: Vec<string>| v.len() as i64;
+    let none = Vec::new();
+    names.push("a");
+    len(names) + len(none)
+}

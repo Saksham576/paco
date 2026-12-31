@@ -1,0 +1,6 @@
+kind = "run"
+feature_min = 1
+build = true
+platforms = ["linux", "macos"]
+signal = "SIGABRT"
+stderr = "contains"

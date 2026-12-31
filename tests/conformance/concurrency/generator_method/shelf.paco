@@ -1,0 +1,18 @@
+module shelf;
+
+pub struct Shelf {
+    books: Vec<string>,
+
+    pub iter fn books(&self) -> &string {
+        for book in &self.books {
+            yield book;
+        }
+    }
+}
+
+pub fn shelf() -> Shelf {
+    let mut books = Vec::new();
+    books.push("one " + "book");
+    books.push("two " + "books");
+    Shelf { books: books }
+}

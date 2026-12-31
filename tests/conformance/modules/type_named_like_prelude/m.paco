@@ -1,0 +1,29 @@
+module m;
+
+pub enum Option { On, Off }
+
+pub struct Range {
+    pub start: string,
+
+    pub fn clone(&self) -> Range { Range { start: self.start.clone() } }
+}
+
+pub struct Mutex { pub n: i64 }
+
+pub fn sum(v: &Vec<i64>) -> i64 {
+    let mut total = 0;
+    for x in v {
+        total = total + *x;
+    }
+    for i in 0..=2 {
+        total = total + i;
+    }
+    total
+}
+
+pub fn numbers() -> i64 {
+    let mut v = Vec::new();
+    v.push(1);
+    v.push(2);
+    sum(&v)
+}

@@ -1,0 +1,35 @@
+module main;
+
+struct Noisy {
+    loud: bool,
+
+    fn drop(&mut self) {
+        if self.loud { panic("in drop") }
+    }
+}
+
+fn read_and_panic(m: Arc<Mutex<i64>>, l: Arc<RwLock<i64>>) {
+    m.read(|_| l.read(|_| panic("in read")));
+}
+
+fn set_and_panic(m: Arc<Mutex<Noisy>>) {
+    m.set(Noisy { loud: false });
+}
+
+/// Neither a panic in `read` nor one in the old value's `drop` poisons the
+/// cell, and both leave it unlocked.
+fn main() {
+    let m = Arc::new(Mutex::new(1));
+    let l = Arc::new(RwLock::new(2));
+    let _ = (spawn read_and_panic(m.clone(), l.clone())).join();
+    print(m.is_poisoned());
+    print(l.is_poisoned());
+    m.update(|v| *v += 10);
+    l.update(|v| *v += 10);
+    print(m.read(|v| *v) + l.read(|v| *v));
+
+    let noisy = Arc::new(Mutex::new(Noisy { loud: true }));
+    let _ = (spawn set_and_panic(noisy.clone())).join();
+    print(noisy.is_poisoned());
+    print(noisy.read(|v| v.loud));
+}

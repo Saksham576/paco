@@ -1,0 +1,46 @@
+module main;
+
+use stdlib::string;
+use text;
+
+trait Named {
+    fn name(&self) -> &string;
+}
+
+struct Dog {
+    name: string,
+}
+
+methods Dog: Named {
+    fn name(&self) -> &string {
+        &self.name
+    }
+}
+
+fn first(line: &string) -> text::Cursor {
+    text::cursor(line)
+}
+
+fn name_of(named: &dyn Named) -> &string {
+    named.name()
+}
+
+fn length(line: string) -> i64 {
+    text::size(text::cursor(&line))
+}
+
+fn main() {
+    let line = "one " + "two";
+    print(first(&line).rest());
+    let mut kept = Vec::new();
+    kept.push(text::cursor(&line));
+    kept.push(text::cursor(&"three"));
+    for cursor in &kept {
+        print(cursor.rest());
+    }
+    let copy = text::cursor(&line).rest().clone();
+    print(length(line));
+    print(copy);
+    let dog = Dog { name: "Rex" + "!" };
+    print(name_of(&dog));
+}

@@ -1,0 +1,32 @@
+module main;
+
+struct S {
+    n: i64,
+}
+
+enum Color {
+    Red,
+    Green,
+}
+
+fn main() {
+    let t = S { n: 2 };
+    match t {
+        s => print(s.n),
+    }
+    match "a" {
+        s => print(s),
+    }
+    match "b" {
+        _ => print("any"),
+    }
+    match (1, "c") {
+        pair => print(pair),
+    }
+    match 1.5 {
+        x => print(x),
+    }
+    match Color::Red {
+        c => print("a color"),
+    }
+}

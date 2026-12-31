@@ -1,0 +1,26 @@
+module main;
+
+fn main() {
+    while true {
+        break 1;
+    }
+    for i in 0..3 {
+        break i;
+    }
+    let word = loop {
+        if true {
+            break 5;
+        }
+        break "five";
+    };
+    let sometimes = loop {
+        if true {
+            break 5;
+        }
+        break;
+    };
+    let count: string = loop { break 5; };
+    let task = loop {
+        break spawn { break 5; };
+    };
+}

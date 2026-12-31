@@ -1,0 +1,5 @@
+error[PACO-E0333] input.paco:10:11: `HIDDEN` is private in `shapes`
+error[PACO-E0333] input.paco:11:11: `SECRET` is private in `shapes::Point`
+error[PACO-E0314] input.paco:13:11: associated function `WIDTH` not found for `Tile`
+error[PACO-E0314] input.paco:14:11: associated function `HEIGHT` not found for `Tile`
+error[PACO-E0302] input.paco:15:5: type mismatch: expected string, found i64

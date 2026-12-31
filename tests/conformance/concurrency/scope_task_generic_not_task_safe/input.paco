@@ -1,0 +1,12 @@
+fn share<T>(value: T) {
+    scope(|s| {
+        s.spawn(|| {
+            let r = &value;
+        });
+    });
+}
+
+fn main() {
+    share(1);
+    share(Rc::new(1));
+}

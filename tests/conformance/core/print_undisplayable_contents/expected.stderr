@@ -1,0 +1,9 @@
+error[PACO-E0340] input.paco:10:5: `Option<T>` does not satisfy `Display`; `print` requires it
+  note: that needs `T: Display`
+error[PACO-E0340] input.paco:14:5: `Option<JoinHandle<i64>>` does not satisfy `Display`; `print` requires it
+  note: that needs `JoinHandle<i64>: Display`
+error[PACO-E0340] input.paco:15:5: `Option<Cell<i64>>` does not satisfy `Display`; `print` requires it
+  note: that needs `Cell<i64>: Display`
+error[PACO-E0340] input.paco:16:5: `Option<Plain>` does not satisfy `Display`; `print` requires it
+  note: that needs `Plain: Display`
+

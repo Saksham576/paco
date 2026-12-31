@@ -1,4 +1,4 @@
-// A regression for a bug found while giving `numerics::Tensor` a
+// A regression for a bug found while giving `Tensor` a
 // `stdlib::dims::Shaped`-satisfying `extent` method (`extract-domain-libraries`
 // task 3.2c): once a type has *any* method literally named
 // `extent(&self, axis: i64) -> i64`, binding one of its `Dyn`-shaped values

@@ -1,0 +1,23 @@
+module main;
+
+use stdlib::string;
+
+fn main() {
+    let s = "  héllo, b ,c  ";
+    let t = s.trim();
+    match t.get(0..6) {
+        Some(head) => print(head),
+        None => print("None"),
+    }
+    match t.get(0..2) {
+        Some(head) => print(head),
+        None => print("None"),
+    }
+    let mut n = 0;
+    for part in t.split(&",") {
+        n += 1;
+        if n == 2 { print(part.trim()) }
+    }
+    print(n);
+    print(t.get(0..6) == Some(&"héllo"));
+}

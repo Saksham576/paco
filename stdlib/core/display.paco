@@ -66,6 +66,17 @@ pub methods<T: Display> Vec<T> {
     }
 }
 
+/// `[1, 2]`, as a `Vec` shows itself.
+pub methods<T: Display> []T {
+    pub fn display(&self) -> string {
+        let mut items: Vec<string> = Vec::new();
+        for i in 0..self.len() {
+            items.push(self[i].display());
+        }
+        "[" + items.join(&", ") + "]"
+    }
+}
+
 /// `{a: 1, b: 2}`, in the order `iter` gives the entries.
 pub methods<K: Display, V: Display> Map<K, V> {
     pub fn display(&self) -> string {
@@ -92,5 +103,24 @@ pub methods<T: Display> Set<T> {
 pub methods<T: Display> Box<T> {
     pub fn display(&self) -> string {
         (*self).display()
+    }
+}
+
+pub methods TaskPanic {
+    /// The panic's message.
+    pub fn display(&self) -> string {
+        self.message()
+    }
+}
+
+pub methods SendError {
+    pub fn display(&self) -> string {
+        "sending on a closed channel"
+    }
+}
+
+pub methods RecvError {
+    pub fn display(&self) -> string {
+        "receiving from a closed channel"
     }
 }

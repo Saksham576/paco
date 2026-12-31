@@ -1,0 +1,2 @@
+warning[PACO-L0011] input.paco:5:9: `#[allow(unhandled_result)]` silences nothing here
+warning[PACO-L0011] input.paco:8:26: `#[allow(unhandled_result)]` silences nothing here

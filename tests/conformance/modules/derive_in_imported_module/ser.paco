@@ -1,0 +1,8 @@
+module ser;
+#[derivable(derive_label)]
+pub trait Label { fn label(&self) -> string; }
+pub comptime fn derive_label(t: type) -> Code {
+    let mut acc = quote { #(type_name(t)) };
+    for f in fields_of(t) { acc = quote { string_concat(&#(acc), &self.#(&f.name).label()) }; }
+    quote { methods #(t) { pub fn label(&self) -> string { #(acc) } } }
+}

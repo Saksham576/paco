@@ -1,0 +1,98 @@
+module main;
+
+#[repr(C, align(64))]
+#[derive(Clone)]
+struct Line {
+    a: u8,
+
+    fn report(&self, what: string) {
+        check(what, &self);
+    }
+}
+
+#[repr(C, packed)]
+struct Header { tag: u8, len: u32, at: i64, ratio: f64 }
+
+#[repr(C)]
+struct Holder { flag: u8, line: Line }
+
+extern "C" {
+    fn line_size() -> i64;
+    fn line_align() -> i64;
+    fn header_size() -> i64;
+    fn header_at() -> i64;
+    fn header_ratio() -> i64;
+    fn holder_size() -> i64;
+    fn holder_line() -> i64;
+    fn header_sum(h: *const Header) -> f64;
+    fn header_fill(h: *mut Header);
+    fn misalignment(p: *const Line) -> i64;
+}
+
+fn check(what: string, line: &Line) {
+    let off = unsafe { misalignment(line as *const Line) };
+    print(what + " " + off.display());
+}
+
+fn passed(pad: u8, line: Line) -> Line {
+    check("parameter", &line);
+    line
+}
+
+fn main() {
+    unsafe {
+        print(size_of<Line>() == line_size());
+        print(align_of<Line>() == line_align());
+        print(size_of<Header>() == header_size());
+        print(offset_of<Header>(at) == header_at());
+        print(offset_of<Header>(ratio) == header_ratio());
+        print(size_of<Holder>() == holder_size());
+        print(offset_of<Holder>(line) == holder_line());
+        let mut h = Header { tag: 1, len: 2, at: 3, ratio: 0.5 };
+        print(header_sum(&h as *const Header));
+        header_fill(&mut h as *mut Header);
+        print(h.len);
+        print(h.at);
+        print(h.ratio);
+    }
+
+    let local = Line { a: 1 };
+    check("local", &local);
+    let back = passed(1, Line { a: 9 });
+    check("returned", &back);
+    print(back.a);
+    let holder = Holder { flag: 1, line: Line { a: 2 } };
+    check("field", &holder.line);
+    let pair: (u8, Line) = (1, Line { a: 3 });
+    match &pair {
+        (_, line) => check("tuple", line),
+    }
+    let some = Some(Line { a: 4 });
+    match &some {
+        Some(line) => check("payload", line),
+        None => {}
+    }
+
+    let boxed = Box::new(Line { a: 5 });
+    check("Box", &boxed);
+    let mut lines: Vec<Line> = Vec::new();
+    for i in 0..5 {
+        lines.push(Line { a: i as u8 });
+    }
+    check("Vec", &lines[0]);
+    check("Vec, second", &lines[1]);
+    print(lines[4].a);
+    let copy = lines.clone();
+    check("cloned Vec", &copy[0]);
+    print(copy[3].a);
+    let shared = Rc::new(Line { a: 6 });
+    shared.report("Rc");
+    let counted = Arc::new(Line { a: 7 });
+    counted.report("Arc");
+
+    let borrowed = || check("borrowing closure", &local);
+    borrowed();
+    let owned = Line { a: 8 };
+    let moved = move || check("move closure", &owned);
+    moved();
+}

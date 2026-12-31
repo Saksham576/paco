@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::lower::{Callee, is_primitive_type_name};
 use paco_syntax::ast::{self, FnDecl, MethodsBlock, Ty};
-use paco_types::{AssocEntry, Type, TypedModule, substitute_generics, trait_name};
+use paco_types::{AssocEntry, Projection, Type, TypedModule, substitute_generics, trait_name};
 
 /// A qualified block. Types and traits are named as the whole program sees
 /// them: `module::Name`, or the bare name of a prelude one.
@@ -44,6 +44,8 @@ pub struct ImplTable<'a> {
     /// The methods types have outside blocks, by name.
     inherent: HashMap<String, Vec<Type>>,
     assoc_types: Vec<AssocEntry>,
+    /// The `P::Name` that the fields of each struct and enum can write.
+    type_projections: Vec<(String, Vec<Projection>)>,
     /// The entry module's prefix: its types are written bare everywhere.
     entry: String,
     entry_types: HashSet<String>,
@@ -70,6 +72,15 @@ impl Names<'_> {
         id.strip_prefix("self::").map_or_else(|| id.to_string(), |name| self.qualified(name))
     }
 
+    fn projections(&self, projections: &[Projection]) -> Vec<Projection> {
+        let named = projections.iter().map(|projection| Projection {
+            trait_id: self.trait_id(&projection.trait_id),
+            args: projection.args.iter().map(|arg| self.ty(arg)).collect(),
+            ..projection.clone()
+        });
+        named.collect()
+    }
+
     fn ty(&self, ty: &Type) -> Type {
         rename(ty, &|name| if self.own_types.contains(name) { self.qualified(name) } else { name.to_string() })
     }
@@ -81,6 +92,7 @@ fn rename(ty: &Type, name: &dyn Fn(&str) -> String) -> Type {
         Type::Struct(own, args) => Type::Struct(name(own), all(args)),
         Type::Enum(own, args) => Type::Enum(name(own), all(args)),
         Type::Tuple(items) => Type::Tuple(all(items)),
+        Type::Array(args) => Type::Array(all(args)),
         Type::Slice(ty) => Type::Slice(Box::new(rename(ty, name))),
         Type::Borrow { mutable, ty } => Type::Borrow { mutable: *mutable, ty: Box::new(rename(ty, name)) },
         Type::RawPointer { mutable, ty } => Type::RawPointer { mutable: *mutable, ty: Box::new(rename(ty, name)) },
@@ -99,6 +111,7 @@ pub fn block_owner(target: &Ty) -> Option<String> {
             Some(path.join("::"))
         }
         Ty::Slice(..) => Some(paco_types::SLICE_TYPE_NAME.to_string()),
+        Ty::Array(..) => Some(paco_types::ARRAY_TYPE_NAME.to_string()),
         _ => None,
     }
 }
@@ -148,7 +161,10 @@ impl<'a> ImplTable<'a> {
                 args: entry.args.iter().map(|arg| names.ty(arg)).collect(),
                 name: entry.name.clone(),
                 ty: names.ty(&entry.ty),
+                projections: names.projections(&entry.projections),
             }));
+            let of_types = typed.type_projections().iter();
+            table.type_projections.extend(of_types.map(|(name, own)| (names.qualified(name), names.projections(own))));
         }
         table
     }
@@ -288,65 +304,76 @@ impl<'a> ImplTable<'a> {
             let args: Vec<Type> =
                 projection.args.iter().map(|arg| names.ty(&substitute_generics(arg, substitutions))).collect();
             let trait_id = names.trait_id(&projection.trait_id);
-            if let Some(found) = self.assoc_type(&names.ty(ty), Some((&trait_id, &args)), &projection.name) {
+            if let Some(found) = self.assoc_type(&names.ty(ty), &trait_id, &args, &projection.name) {
                 substitutions.insert(format!("{}::{}", projection.param, projection.name), self.local(&found));
             }
         }
     }
 
-    fn assoc_type(&self, ty: &Type, of: Option<(&str, &[Type])>, name: &str) -> Option<Type> {
+    fn assoc_type(&self, ty: &Type, trait_id: &str, args: &[Type], name: &str) -> Option<Type> {
         match ty {
-            Type::Borrow { mutable: true, ty } => return self.assoc_type(ty, of, name),
+            Type::Borrow { mutable: true, ty } => return self.assoc_type(ty, trait_id, args, name),
             Type::Float(_) => return Some(ty.clone()),
             Type::Tuple(items) => {
                 return items
                     .iter()
-                    .map(|item| self.assoc_type(item, of, name))
+                    .map(|item| self.assoc_type(item, trait_id, args, name))
                     .collect::<Option<_>>()
                     .map(Type::Tuple);
             }
             _ => {}
         }
-        self.assoc_types.iter().filter(|entry| entry.name == name).find_map(|entry| {
+        let named =
+            |entry: &&AssocEntry| entry.name == name && entry.trait_id == trait_id && entry.args.len() == args.len();
+        self.assoc_types.iter().filter(named).find_map(|entry| {
             let mut bound = HashMap::new();
-            let args = match of {
-                Some((trait_id, _)) if entry.trait_id != trait_id => return None,
-                Some((_, args)) if entry.args.len() != args.len() => return None,
-                Some((_, args)) => args,
-                None => &[],
-            };
             let matches = std::iter::once((&entry.target, ty))
                 .chain(entry.args.iter().zip(args))
                 .all(|(template, ty)| paco_types::match_types(template, ty, &mut bound, &|a, b| self.same_name(a, b)));
-            matches.then(|| self.resolved(&entry.ty, bound))
+            matches.then(|| self.resolved(&entry.ty, &entry.projections, bound))
         })
     }
 
-    /// `ty` with `bound` applied, and with each `P::Name` in it, an
-    /// associated type of one of `bound`'s own types, looked up in turn.
-    fn resolved(&self, ty: &Type, mut bound: HashMap<String, Type>) -> Type {
-        let mut names = Vec::new();
-        projections_in(ty, &mut names);
-        for name in names {
-            if let Some((param, assoc)) = name.split_once("::")
-                && let Some(ty) = bound.get(param)
-                && let Some(found) = self.assoc_type(ty, None, assoc)
-            {
-                bound.insert(name, found);
+    /// `ty`, the type of a field of the struct or enum `owner`, for the type
+    /// arguments in `bound`.
+    pub(crate) fn field_type(&self, owner: &str, ty: &Type, bound: HashMap<String, Type>) -> Type {
+        let own = self.type_projections.iter().find(|(name, _)| self.same_name(name, owner));
+        self.local(&self.resolved(ty, own.map_or(&[], |(_, projections)| projections), bound))
+    }
+
+    /// The `Tangent` of `ty`.
+    pub(crate) fn tangent(&self, ty: &Type) -> Option<Type> {
+        let ids = self.assoc_types.iter().map(|entry| entry.trait_id.as_str());
+        ids.filter(|id| trait_name(id) == "Differentiable")
+            .find_map(|id| self.assoc_type(ty, id, &[], "Tangent"))
+            .map(|tangent| self.local(&tangent))
+    }
+
+    /// `ty` with `bound` applied, and with each `P::Name` in it, one of
+    /// `projections`, looked up in the trait of the bound that gives it.
+    fn resolved(&self, ty: &Type, projections: &[Projection], mut bound: HashMap<String, Type>) -> Type {
+        if has_projection(ty) {
+            for Projection { param, trait_id, args, name } in projections {
+                let args: Vec<Type> = args.iter().map(|arg| substitute_generics(arg, &bound)).collect();
+                if let Some(ty) = bound.get(param)
+                    && let Some(found) = self.assoc_type(ty, trait_id, &args, name)
+                {
+                    bound.insert(format!("{param}::{name}"), found);
+                }
             }
         }
         substitute_generics(ty, &bound)
     }
 }
 
-fn projections_in(ty: &Type, out: &mut Vec<String>) {
+pub(crate) fn has_projection(ty: &Type) -> bool {
     match ty {
-        Type::Generic(name) if name.contains("::") => out.push(name.clone()),
-        Type::Struct(_, args) | Type::Enum(_, args) | Type::Tuple(args) => {
-            args.iter().for_each(|arg| projections_in(arg, out));
+        Type::Generic(name) => name.contains("::"),
+        Type::Struct(_, args) | Type::Enum(_, args) | Type::Tuple(args) | Type::Array(args) => {
+            args.iter().any(has_projection)
         }
-        Type::Slice(ty) | Type::Borrow { ty, .. } | Type::RawPointer { ty, .. } => projections_in(ty, out),
-        Type::Fn(params, ret, ..) => params.iter().chain([ret.as_ref()]).for_each(|ty| projections_in(ty, out)),
-        _ => {}
+        Type::Slice(ty) | Type::Borrow { ty, .. } | Type::RawPointer { ty, .. } => has_projection(ty),
+        Type::Fn(params, ret, ..) => params.iter().any(has_projection) || has_projection(ret),
+        _ => false,
     }
 }

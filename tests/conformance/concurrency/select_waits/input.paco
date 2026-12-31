@@ -1,0 +1,40 @@
+module main;
+
+use stdlib::time;
+
+fn main() {
+    let (atx, arx) = channel<string>(capacity: 1);
+    let (btx, brx) = channel<string>(capacity: 1);
+    let _ = btx.send("b");
+    select {
+        v = arx.recv() => print(v.unwrap_or("?")),
+        v = brx.recv() => print(v.unwrap_or("?")),
+    }
+    select {
+        v = brx.recv() => print("unexpected"),
+        timeout(time::Duration::millis(10)) => print("timeout"),
+    }
+    btx.close();
+    select {
+        v = brx.recv() => match v {
+            Ok(_) => print("value"),
+            Err(_) => print("closed"),
+        },
+    }
+    atx.close();
+
+    // Values queued before the channel closed are still received.
+    let (tx, rx) = channel<i64>(capacity: 2);
+    let _ = tx.send(1);
+    let _ = tx.send(2);
+    tx.close();
+    for _ in 0..3 {
+        let next = select {
+            v = rx.recv() => v,
+        };
+        match next {
+            Ok(value) => print(value),
+            Err(error) => print(error),
+        }
+    }
+}

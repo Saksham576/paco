@@ -1,0 +1,42 @@
+struct Row<const N: i64> {
+    n: i64,
+
+    fn new(n: i64) -> Row<N> { Row { n: n } }
+    fn size(&self) -> i64 { N }
+}
+
+fn widen<const N: i64>(n: i64) -> Row<N + 1> { Row { n: n } }
+
+fn bound<const N: i64>(n: i64) -> Row<N + 1> {
+    let row: Row<N + 1> = Row { n: n };
+    row
+}
+
+fn returned<const N: i64>(n: i64) -> Row<2 * N> { return Row { n: n }; }
+
+fn called<const N: i64>(n: i64) -> Row<N + 1> { Row::new(n) }
+
+struct Pair<const N: i64, const M: i64> {
+    n: i64,
+
+    fn sizes(&self) -> i64 { N * 10 + M }
+}
+
+fn swapped<const M: i64, const N: i64>(n: i64) -> Pair<M + 1, N + 2> { Pair { n: n } }
+
+struct Both<A, B> { a: Vec<A>, b: Vec<B> }
+
+fn both<B, A>() -> Both<B, A> { Both { a: Vec::new(), b: Vec::new() } }
+
+fn main() {
+    print(widen<3>(5).size());
+    print(bound<3>(5).size());
+    print(returned<3>(5).size());
+    print(called<3>(5).size());
+    print(swapped<1, 2>(5).sizes());
+    let mut pair: Both<i64, string> = both();
+    pair.a.push(1);
+    pair.b.push("x");
+    print(pair.a[0]);
+    print(&pair.b[0]);
+}

@@ -1,0 +1,6 @@
+error[PACO-E0601] input.paco:13:5: borrow of local `reader` cannot outlive its owner
+  note at input.paco:14:1: `reader` is dropped here
+error[PACO-E0607] input.paco:19:5: cannot assign to `reader.left` while it is borrowed
+  note at input.paco:18:21: first borrow is here
+  note at input.paco:21:1: the `drop` of `items` runs here and may use the borrow
+

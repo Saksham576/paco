@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use paco_diag::Diagnostic;
 use paco_span::Span;
-use paco_syntax::ast::{self, Attribute, AttributeArg, BinaryOp, EnumDecl, Expr, Item, Literal, Module, UnaryOp};
+use paco_syntax::ast::{
+    self, Attribute, AttributeArg, BinaryOp, EnumDecl, Expr, Item, Literal, Module, StructDecl, UnaryOp,
+};
 
 use crate::{IntWidth, Type};
 
@@ -31,36 +33,126 @@ impl Repr {
     }
 }
 
+/// Everything a `#[repr]` asks for.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReprSpec {
+    pub repr: Repr,
+    /// `packed`: fields in declaration order without padding, alignment 1.
+    pub packed: bool,
+    /// `align(N)`: the alignment is at least `N`.
+    pub align: Option<u64>,
+    /// A `union`: every field at offset 0.
+    pub is_union: bool,
+}
+
+impl ReprSpec {
+    /// `#[repr(C)]` and nothing else.
+    pub const C: ReprSpec = ReprSpec { repr: Repr::C, packed: false, align: None, is_union: false };
+
+    /// Whether the program can rely on where each byte is, which leaves no
+    /// room for the hidden one of a type with `drop`.
+    pub fn fixes_layout(self) -> bool {
+        self.repr != Repr::Default || self.packed
+    }
+}
+
+const MAX_ALIGN: i128 = 4096;
+
 fn error(span: Span, message: impl Into<String>) -> Box<Diagnostic> {
     Box::new(Diagnostic::error("PACO-E0375", span, message))
 }
 
-fn repr_of(attrs: &[Attribute]) -> Result<Repr, Box<Diagnostic>> {
+fn layout_error(span: Span, message: impl Into<String>) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error("PACO-E0373", span, message))
+}
+
+fn repr_of(attrs: &[Attribute]) -> Result<ReprSpec, Box<Diagnostic>> {
     let mut reprs = attrs.iter().filter(|attr| attr.name == "repr");
-    let Some(attr) = reprs.next() else { return Ok(Repr::Default) };
+    let Some(attr) = reprs.next() else { return Ok(ReprSpec::default()) };
     if let Some(second) = reprs.next() {
         return Err(error(second.span, "a type takes one `#[repr]`"));
     }
-    let [AttributeArg::Path(path, span)] = attr.args.as_slice() else {
-        return Err(error(attr.span, "`#[repr]` takes one argument: `C`, or an integer type on an enum"));
-    };
-    match path.as_slice() {
-        [name] if name == "C" => Ok(Repr::C),
-        [name] => IntWidth::from_name(name).map(Repr::Int).ok_or_else(|| {
-            error(*span, format!("unknown representation `{name}`; use `C`, or an integer type on an enum"))
-        }),
-        _ => Err(error(*span, "`#[repr]` takes `C`, or an integer type on an enum")),
+    if attr.args.is_empty() {
+        return Err(error(
+            attr.span,
+            "`#[repr]` takes `C`, `packed`, `align(N)`, or an integer type on an enum, separated by commas",
+        ));
+    }
+    let mut spec = ReprSpec::default();
+    for arg in &attr.args {
+        match arg {
+            AttributeArg::Path(path, span) => match path.as_slice() {
+                [name] if name == "packed" => spec.packed = true,
+                [name] if name == "align" => return Err(align_error(*span)),
+                [name] => {
+                    let repr = if name == "C" { Some(Repr::C) } else { IntWidth::from_name(name).map(Repr::Int) };
+                    let Some(repr) = repr else { return Err(unknown_repr(*span, name)) };
+                    if spec.repr != Repr::Default {
+                        return Err(error(*span, "a `#[repr]` takes one of `C` and an integer type"));
+                    }
+                    spec.repr = repr;
+                }
+                _ => return Err(unknown_repr(*span, &path.join("::"))),
+            },
+            AttributeArg::Call(name, args, span) if name == "align" => {
+                let [AttributeArg::Literal(Literal::Int(align), _)] = args.as_slice() else {
+                    return Err(align_error(*span));
+                };
+                if !(1..=MAX_ALIGN).contains(align) || align.count_ones() != 1 {
+                    return Err(align_error(*span));
+                }
+                if spec.align.is_some() {
+                    return Err(layout_error(*span, "a `#[repr]` takes one `align(N)`"));
+                }
+                spec.align = u64::try_from(*align).ok();
+            }
+            AttributeArg::Call(name, _, span)
+            | AttributeArg::Assign(name, _, span)
+            | AttributeArg::AssignLiteral(name, _, span) => return Err(unknown_repr(*span, name)),
+            AttributeArg::Literal(_, span) => return Err(unknown_repr(*span, "a literal")),
+            AttributeArg::Nested(nested) => return Err(unknown_repr(nested.span, &nested.name)),
+        }
+    }
+    if spec.packed && spec.align.is_some() {
+        return Err(layout_error(attr.span, "`packed` and `align(N)` contradict each other; keep one"));
+    }
+    Ok(spec)
+}
+
+fn align_error(span: Span) -> Box<Diagnostic> {
+    layout_error(span, format!("`align` takes a power of two between 1 and {MAX_ALIGN}, as in `align(64)`"))
+}
+
+fn unknown_repr(span: Span, name: &str) -> Box<Diagnostic> {
+    layout_error(
+        span,
+        format!("unknown representation `{name}`; use `C`, `packed`, `align(N)`, or an integer type on an enum"),
+    )
+}
+
+fn repr_span(attrs: &[Attribute]) -> Span {
+    attrs.iter().find(|attr| attr.name == "repr").map_or(Span::new_root(0, 0), |attr| attr.span)
+}
+
+pub fn struct_repr(decl: &StructDecl) -> Result<ReprSpec, Box<Diagnostic>> {
+    let attrs = &decl.attrs;
+    let spec = repr_of(attrs)?;
+    match spec.repr {
+        Repr::Int(width) => Err(error(
+            repr_span(attrs),
+            format!("`#[repr({})]` applies to an enum; a struct takes `#[repr(C)]`", width.name()),
+        )),
+        _ => Ok(ReprSpec { is_union: decl.is_union, ..spec }),
     }
 }
 
-pub fn struct_repr(attrs: &[Attribute]) -> Result<Repr, Box<Diagnostic>> {
-    match repr_of(attrs)? {
-        Repr::Int(width) => {
-            let span = attrs.iter().find(|attr| attr.name == "repr").map_or(Span::new_root(0, 0), |attr| attr.span);
-            Err(error(span, format!("`#[repr({})]` applies to an enum; a struct takes `#[repr(C)]`", width.name())))
-        }
-        repr => Ok(repr),
+/// What the `#[repr]` of an enum asks for, before its variants are checked.
+pub fn enum_repr_spec(attrs: &[Attribute]) -> Result<ReprSpec, Box<Diagnostic>> {
+    let spec = repr_of(attrs)?;
+    if spec.packed {
+        return Err(layout_error(repr_span(attrs), "`packed` applies to a struct, not to an enum"));
     }
+    Ok(spec)
 }
 
 /// The module-level constants a variant's value may name.
@@ -86,7 +178,7 @@ pub struct EnumRepr {
 }
 
 pub fn enum_repr(decl: &EnumDecl, consts: &Consts<'_>) -> Result<Option<EnumRepr>, Box<Diagnostic>> {
-    let Some(width) = repr_of(&decl.attrs)?.enum_width() else {
+    let Some(width) = enum_repr_spec(&decl.attrs)?.repr.enum_width() else {
         return match decl.variants.iter().find(|variant| variant.discriminant.is_some()) {
             Some(variant) => Err(Box::new(
                 error(
@@ -145,7 +237,7 @@ pub fn enum_repr(decl: &EnumDecl, consts: &Consts<'_>) -> Result<Option<EnumRepr
 
 /// Integer literals, module constants and arithmetic on them. `visiting`
 /// holds the constants being expanded, so a cyclic one ends.
-fn evaluate(expr: &Expr, consts: &Consts<'_>, visiting: &mut HashSet<String>) -> Option<i128> {
+pub(crate) fn evaluate(expr: &Expr, consts: &Consts<'_>, visiting: &mut HashSet<String>) -> Option<i128> {
     match expr {
         Expr::Literal(Literal::Int(value), _) => Some(*value),
         Expr::Ident(name, _) => {
@@ -187,40 +279,80 @@ fn evaluate(expr: &Expr, consts: &Consts<'_>, visiting: &mut HashSet<String>) ->
 
 /// How each user type is represented, by the name a [`Type`] carries.
 #[derive(Default)]
-pub(crate) struct Reprs(HashMap<String, Repr>);
+pub(crate) struct Reprs {
+    specs: HashMap<String, ReprSpec>,
+    /// The types each type holds by value, as its module writes them.
+    holds: HashMap<String, (String, Vec<String>)>,
+}
 
 impl Reprs {
     /// Records `module`'s types; a later module's plain name wins. An invalid
     /// `#[repr]` is reported where the type is declared and counts as none.
     pub(crate) fn add_module(&mut self, module: &Module, qualifier: &str) {
         for item in &module.items {
-            let (name, repr) = match item {
-                Item::Struct(decl) => (&decl.name, struct_repr(&decl.attrs)),
-                Item::Enum(decl) => (&decl.name, repr_of(&decl.attrs)),
+            let mut held = Vec::new();
+            let (name, spec) = match item {
+                Item::Struct(decl) => {
+                    decl.fields.iter().for_each(|field| held_by_value(&field.ty, &mut held));
+                    (&decl.name, struct_repr(decl))
+                }
+                Item::Enum(decl) => {
+                    let types = decl.variants.iter().flat_map(|variant| variant.fields.types());
+                    types.for_each(|ty| held_by_value(ty, &mut held));
+                    (&decl.name, enum_repr_spec(&decl.attrs))
+                }
                 _ => continue,
             };
-            let repr = repr.unwrap_or_default();
-            self.0.insert(name.clone(), repr);
+            let spec = spec.unwrap_or_default();
+            let holds = (qualifier.to_string(), held);
             if !qualifier.is_empty() {
-                self.0.insert(format!("{qualifier}::{name}"), repr);
+                self.specs.insert(format!("{qualifier}::{name}"), spec);
+                self.holds.insert(format!("{qualifier}::{name}"), holds.clone());
             }
+            self.specs.insert(name.clone(), spec);
+            self.holds.insert(name.clone(), holds);
         }
     }
 
-    pub(crate) fn of(&self, ty: &Type) -> Repr {
+    pub(crate) fn of(&self, ty: &Type) -> ReprSpec {
         match ty {
             Type::Struct(name, _) | Type::Enum(name, _) => self.named(name),
-            _ => Repr::Default,
+            _ => ReprSpec::default(),
         }
     }
 
-    pub(crate) fn named(&self, name: &str) -> Repr {
-        self.0.get(name).copied().unwrap_or_default()
+    pub(crate) fn named(&self, name: &str) -> ReprSpec {
+        self.specs.get(name).copied().unwrap_or_default()
+    }
+
+    /// The type with an `align(N)` that a value of type `ty` holds, itself
+    /// included.
+    pub(crate) fn aligned_part(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Struct(name, _) | Type::Enum(name, _) => self.aligned_part_of(name, &mut HashSet::new()),
+            Type::Tuple(items) | Type::Array(items) => items.iter().find_map(|item| self.aligned_part(item)),
+            _ => None,
+        }
+    }
+
+    fn aligned_part_of(&self, name: &str, visited: &mut HashSet<String>) -> Option<String> {
+        if self.named(name).align.is_some() {
+            return Some(name.to_string());
+        }
+        if !visited.insert(name.to_string()) {
+            return None;
+        }
+        let (module, held) = self.holds.get(name)?;
+        held.iter().find_map(|held| {
+            let qualified = format!("{module}::{held}");
+            let key = if self.holds.contains_key(&qualified) { &qualified } else { held };
+            self.aligned_part_of(key, visited)
+        })
     }
 
     /// The integer type a field-less enum with a `#[repr]` is stored as.
     pub(crate) fn enum_width(&self, ty: &Type) -> Option<IntWidth> {
-        matches!(ty, Type::Enum(..)).then(|| self.of(ty).enum_width()).flatten()
+        matches!(ty, Type::Enum(..)).then(|| self.of(ty).repr.enum_width()).flatten()
     }
 
     /// Whether `ty` may cross the C boundary by value.
@@ -230,12 +362,28 @@ impl Reprs {
             // The narrower formats have no register class the backends agree
             // on with a C compiler.
             Type::Float(width) => width.bytes() >= 4,
-            _ => self.enum_width(ty).is_some(),
+            _ => self.enum_width(ty).is_some() && self.of(ty).align.is_none(),
         }
     }
 
     /// Whether C can read a field of type `ty`.
     pub(crate) fn readable_in_c(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Float(_)) || matches!(ty, Type::Struct(..)) && self.of(ty) == Repr::C || self.passes_to_c(ty)
+        if let Some((elem, _)) = ty.as_array() {
+            return self.readable_in_c(elem);
+        }
+        matches!(ty, Type::Float(_))
+            || matches!(ty, Type::Struct(..)) && self.of(ty).repr == Repr::C
+            || self.enum_width(ty).is_some()
+            || self.passes_to_c(ty)
+    }
+}
+
+/// Adds the names of the types a field of type `ty` holds by value.
+fn held_by_value(ty: &ast::Ty, held: &mut Vec<String>) {
+    match ty {
+        ast::Ty::Path(path, _) | ast::Ty::Generic { path, .. } => held.push(path.join("::")),
+        ast::Ty::Array(args, _) => held_by_value(&args[0], held),
+        ast::Ty::Tuple(items, _) => items.iter().for_each(|item| held_by_value(item, held)),
+        _ => {}
     }
 }

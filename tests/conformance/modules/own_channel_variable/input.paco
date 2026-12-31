@@ -1,0 +1,6 @@
+fn main() {
+    let channel = |n: i64| (n, n + 1);
+    let (a, b) = channel(1);
+    print(a);
+    print(b);
+}

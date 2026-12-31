@@ -1,0 +1,100 @@
+module main;
+
+use shelf;
+
+struct Reader {
+    left: i64,
+    name: string,
+
+    iter fn items(&self) -> i64 {
+        yield self.left;
+        yield self.left + 1;
+    }
+
+    iter fn drain(&mut self) -> i64 {
+        while self.left > 0 {
+            self.left -= 1;
+            yield self.left;
+        }
+    }
+
+    iter fn into_names(self) -> string {
+        yield self.name.clone();
+        yield self.name + "!";
+    }
+
+    iter fn names(&self) -> &string {
+        yield &self.name;
+        yield &self.name;
+    }
+
+    iter fn below(limit: i64) -> i64 {
+        let mut i = 0;
+        while i < limit {
+            yield i;
+            i += 1;
+        }
+    }
+
+    iter fn twice(&self) -> i64 {
+        for item in self.items() {
+            yield item * 2;
+        }
+    }
+}
+
+enum Tree {
+    Leaf(i64),
+    Pair(Box<Tree>, Box<Tree>),
+}
+
+methods Tree {
+    iter fn leaves(&self) -> i64 {
+        match self {
+            Tree::Leaf(value) => { yield *value; }
+            Tree::Pair(left, right) => {
+                for value in left.leaves() {
+                    yield value;
+                }
+                for value in right.leaves() {
+                    yield value;
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut reader = Reader { left: 2, name: "a" + "b" };
+    for item in reader.items() {
+        print(item);
+    }
+    for item in reader.twice() {
+        print(item);
+    }
+    {
+        let mut first = reader.items();
+        print(first.next().unwrap());
+    }
+    let names: Vec<&string> = reader.names().collect();
+    print(names[1]);
+    for item in reader.drain() {
+        print(item);
+    }
+    print(reader.left);
+    for name in reader.into_names() {
+        print(name);
+    }
+    for i in Reader::below(2) {
+        print(i);
+    }
+    let pair = Tree::Pair(Box::new(Tree::Leaf(7)), Box::new(Tree::Leaf(8)));
+    let tree = Tree::Pair(Box::new(pair), Box::new(Tree::Leaf(9)));
+    for leaf in tree.leaves() {
+        print(leaf);
+    }
+    let shelf = shelf::shelf();
+    for book in shelf.books() {
+        print(book);
+    }
+}

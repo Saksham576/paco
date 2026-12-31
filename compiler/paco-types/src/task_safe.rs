@@ -36,6 +36,11 @@ struct Decl {
     unsafe_member: Option<UnsafePath>,
     holds_borrow: bool,
     holds_fn: bool,
+    /// It declares a `drop` method of its own.
+    has_drop: bool,
+    /// A field is a generator, whose drop runs those of the values its body
+    /// has alive. Its type doesn't name them.
+    holds_generator: bool,
     /// The declarations its fields name, by index.
     fields: Vec<usize>,
 }
@@ -74,11 +79,18 @@ fn builtin_kind(name: &str) -> Option<UnsafeKind> {
     }
 }
 
+/// Whether the built-in type `name` is a generator. It holds whatever its
+/// `iter fn` was given, borrows included, and its type doesn't say what.
+pub fn is_generator(name: &str) -> bool {
+    builtin_kind(name) == Some(UnsafeKind::Generator)
+}
+
 /// Whether the type written `ty` has a raw pointer in it.
 pub(crate) fn names_raw_pointer(ty: &Ty) -> bool {
     match ty {
         Ty::RawPointer { .. } => true,
         Ty::Borrow { ty, .. } | Ty::Slice(ty, _) => names_raw_pointer(ty),
+        Ty::Array(args, _) => names_raw_pointer(&args[0]),
         Ty::Tuple(items, _) | Ty::Generic { args: items, .. } => items.iter().any(names_raw_pointer),
         _ => false,
     }
@@ -123,6 +135,10 @@ impl<'a> Builder<'a> {
                     None => {
                         if let Some(kind) = builtin_kind(&path.join("::")) {
                             found(kind);
+                            if kind == UnsafeKind::Generator {
+                                decl.holds_generator = true;
+                                decl.holds_borrow = true;
+                            }
                         }
                     }
                 }
@@ -141,6 +157,7 @@ impl<'a> Builder<'a> {
                 }
             }
             Ty::Slice(item, _) => self.read(item, member, home, pointers_vouched, decl),
+            Ty::Array(args, _) => self.read(&args[0], member, home, pointers_vouched, decl),
             Ty::Borrow { ty, .. } => {
                 decl.holds_borrow = true;
                 self.read(ty, member, home, pointers_vouched, decl);
@@ -174,7 +191,7 @@ impl TaskTypes {
                     _ => continue,
                 };
                 own.insert(name, declared.len());
-                declared.push((home, item));
+                declared.push((home, name, item));
             }
             let mut uses = HashMap::new();
             if home == 0 {
@@ -194,8 +211,8 @@ impl TaskTypes {
         }
         let prelude = imports.iter().position(|(name, _)| name.is_empty()).map(|index| index + 1);
         let mut builder = Builder { scopes, prelude, decls: Vec::new() };
-        for (home, item) in &declared {
-            let mut decl = Decl::default();
+        for (home, name, item) in &declared {
+            let mut decl = Decl { has_drop: declares_drop(modules[*home], name, item), ..Decl::default() };
             let (members, vouched) = match item {
                 Item::Struct(item) => (read_fields(&item.fields), is_marked(&item.attrs)),
                 Item::Enum(item) => {
@@ -271,7 +288,9 @@ impl TaskTypes {
                 args.iter().try_for_each(|arg| self.is_task_safe(arg, params))
             }
             Type::Borrow { ty, .. } | Type::Slice(ty) => self.is_task_safe(ty, params),
-            Type::Tuple(items) => items.iter().try_for_each(|item| self.is_task_safe(item, params)),
+            Type::Tuple(items) | Type::Array(items) => {
+                items.iter().try_for_each(|item| self.is_task_safe(item, params))
+            }
             Type::Dyn(_) => unsafe_here(UnsafeKind::Dyn),
             Type::RawPointer { .. } => unsafe_here(UnsafeKind::RawPointer),
             Type::Fn(_, _, None, _, false) => unsafe_here(UnsafeKind::Function),
@@ -289,13 +308,13 @@ impl TaskTypes {
             }
             Type::Borrow { .. } => true,
             Type::Struct(name, args) | Type::Enum(name, args) => {
-                self.names
-                    .get(name)
-                    .is_some_and(|index| self.reachable(*index).any(|decl| self.decls[decl].holds_borrow))
-                    || args.iter().any(|arg| self.holds_borrow(arg, params))
+                self.names.get(name).map_or_else(
+                    || is_generator(name),
+                    |index| self.reachable(*index).any(|decl| self.decls[decl].holds_borrow),
+                ) || args.iter().any(|arg| self.holds_borrow(arg, params))
             }
             Type::Slice(ty) => self.holds_borrow(ty, params),
-            Type::Tuple(items) => items.iter().any(|item| self.holds_borrow(item, params)),
+            Type::Tuple(items) | Type::Array(items) => items.iter().any(|item| self.holds_borrow(item, params)),
             _ => false,
         }
     }
@@ -306,14 +325,31 @@ impl TaskTypes {
         match ty {
             Type::Fn(..) => ty.is_exclusive_fn(),
             Type::Struct(name, args) | Type::Enum(name, args) => {
-                self.names.get(name).is_some_and(|index| {
-                    self.reachable(*index).any(|decl| self.decls[decl].holds_borrow || self.decls[decl].holds_fn)
-                }) || args.iter().any(|arg| self.holds_borrow_or_fn(arg))
+                self.names.get(name).map_or_else(
+                    || is_generator(name),
+                    |index| {
+                        self.reachable(*index).any(|decl| self.decls[decl].holds_borrow || self.decls[decl].holds_fn)
+                    },
+                ) || args.iter().any(|arg| self.holds_borrow_or_fn(arg))
             }
             Type::Slice(ty) => self.holds_borrow_or_fn(ty),
-            Type::Tuple(items) => items.iter().any(|item| self.holds_borrow_or_fn(item)),
+            Type::Tuple(items) | Type::Array(items) => items.iter().any(|item| self.holds_borrow_or_fn(item)),
             _ => matches!(ty, Type::Borrow { .. }),
         }
+    }
+
+    /// Whether dropping a value of the struct or enum `name` runs a `drop`
+    /// method that can reach a borrow in the value: one its fields declare, or
+    /// one of its type arguments when `borrowed_args`. A generator may hold any.
+    pub fn drop_reaches_borrow(&self, name: &str, borrowed_args: bool) -> bool {
+        let Some(index) = self.names.get(name) else {
+            return is_generator(name);
+        };
+        self.reachable(*index).any(|decl| {
+            self.decls[decl].holds_generator
+                || self.decls[decl].has_drop
+                    && (borrowed_args || self.reachable(decl).any(|held| self.decls[held].holds_borrow))
+        })
     }
 
     /// `root` and every declaration its fields lead to.
@@ -326,6 +362,27 @@ impl TaskTypes {
             Some(next)
         })
     }
+}
+
+/// Whether the struct or enum `name`, declared by `item` in `module`, has a
+/// `drop` method, there or in a `methods` block.
+fn declares_drop(module: &Module, name: &str, item: &Item) -> bool {
+    let has_drop = |methods: &[ast::FnDecl]| methods.iter().any(|method| method.name == "drop");
+    let declared = match item {
+        Item::Struct(decl) => has_drop(&decl.methods),
+        Item::Enum(decl) => has_drop(&decl.methods),
+        _ => false,
+    };
+    declared
+        || module.items.iter().any(|item| match item {
+            Item::Methods(block) => match &block.target {
+                Ty::Path(path, _) | Ty::Generic { path, .. } => {
+                    path.last().is_some_and(|last| last == name) && has_drop(&block.methods)
+                }
+                _ => false,
+            },
+            _ => false,
+        })
 }
 
 pub(crate) fn is_marked(attrs: &[ast::Attribute]) -> bool {

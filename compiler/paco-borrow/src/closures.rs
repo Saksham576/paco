@@ -1,7 +1,8 @@
 //! What a closure borrows, and what may leave it (spec §3, "Closures").
 
-use paco_types::{CaptureMode, Type};
+use paco_types::{CaptureMode, ScopeRole, Type};
 
+use super::scopes::{captured_origins, check_task, scope_escapes};
 use super::tasks::check_move_captures;
 use super::*;
 
@@ -13,16 +14,18 @@ const CLOSURE_ENV: &str = "<closure>";
 #[derive(Debug)]
 pub(super) struct ClosureFrame {
     /// The state where the closure is written.
-    outer: OwnershipState,
+    pub(super) outer: OwnershipState,
     /// What each parameter that holds a borrow borrows: something that lives
     /// only for the call.
-    params: Vec<LocalId>,
-    is_move: bool,
+    pub(super) params: Vec<LocalId>,
+    /// What a `move` closure owns.
+    owned: Vec<LocalId>,
+    pub(super) role: Option<ScopeRole>,
     /// What the closure can change, which its result may not borrow.
     exclusive: Vec<Owner>,
-    span: Span,
+    pub(super) span: Span,
     /// Borrows the body stores in outer locals.
-    stored: RefCell<Vec<(LocalId, BorrowBinding)>>,
+    pub(super) stored: RefCell<Vec<(LocalId, BorrowBinding)>>,
 }
 
 impl ClosureFrame {
@@ -39,7 +42,7 @@ impl Owner {
 }
 
 impl Program {
-    fn hidden_local(&self) -> LocalId {
+    pub(super) fn hidden_local(&self) -> LocalId {
         let hidden = self.hidden_locals.get() + 1;
         self.hidden_locals.set(hidden);
         LocalId(u32::MAX - hidden)
@@ -113,7 +116,8 @@ pub(super) fn declare_envs(expr: &Expr, program: &Program, state: &mut Ownership
 
 /// What the value of a closure expression borrows: its environment, and each
 /// local it captured by reference with what that local borrows. A `move`
-/// closure borrows nothing.
+/// closure borrows nothing, unless it is a task of a `scope`. What a scope runs
+/// is run once and never kept, so its environment lends nothing.
 pub(super) fn closure_origins(
     closure: &Expr,
     is_move: bool,
@@ -121,75 +125,62 @@ pub(super) fn closure_origins(
     program: &Program,
     state: &OwnershipState,
 ) -> Vec<BorrowOrigin> {
-    if is_move {
+    let role = program.scope_role(closure);
+    if is_move && role != Some(ScopeRole::Task) {
         return Vec::new();
     }
     let created_at = expr_span(closure);
-    let origin = |owner, mutable| BorrowOrigin { owner, mutable, created_at, local_escape: false, field_path: None };
-    let mut origins = vec![origin(program.env_owner(closure), false)];
-    for (id, mode) in program.captures_of(closure, body, state) {
-        let Some(binding) = state.binding_by_id(Some(id)) else { continue };
-        if matches!(mode, CaptureMode::Ref | CaptureMode::RefMut) {
-            let owner = Owner::local(Some(id), binding.name.clone());
-            origins.push(origin(owner, mode == CaptureMode::RefMut));
-        }
-        origins.extend(binding.borrows.iter().map(|borrow| BorrowOrigin {
-            owner: borrow.owner.clone(),
-            mutable: borrow.mutable && mode != CaptureMode::Ref,
-            created_at: borrow.created_at,
-            local_escape: borrow.local_escape,
-            field_path: None,
-        }));
+    let env = BorrowOrigin {
+        owner: program.env_owner(closure),
+        mutable: false,
+        created_at,
+        local_escape: false,
+        field_path: None,
+    };
+    let mut origins: Vec<_> = role.is_none().then_some(env).into_iter().collect();
+    origins.extend(captured_origins(&program.captures_of(closure, body, state), created_at, state));
+    if role == Some(ScopeRole::Task) {
+        // The scope holds all of it; the handle holds what the result can.
+        origins.retain(|origin| !origin.mutable);
     }
     origins
 }
 
 pub(super) fn check_closure(closure: &Expr, program: &Program, state: &mut OwnershipState, reporter: &mut Reporter) {
-    let Expr::Closure { params, body, is_move, span } = closure else { return };
+    let Expr::Closure { body, is_move, span, .. } = closure else { return };
     let span = *span;
     let captures = program.captures_of(closure, body, state);
     let errors = reporter.diagnostics().len();
+    let role = program.scope_role(closure);
+    let tasks = (role == Some(ScopeRole::Body)).then(|| state.declare_scope_tasks(program));
 
-    let mut inner = state.clone();
-    inner.loop_boundaries.clear();
-    inner.loop_exits.clear();
-    inner.return_body = None;
-    inner.reachable = true;
-    inner.push_scope(span);
-    let param_owners = bind_params(closure, params, program, &mut inner);
-    let exclusive = captures
-        .iter()
-        .filter(|(_, mode)| *mode == CaptureMode::RefMut)
-        .filter_map(|(id, _)| state.binding_by_id(Some(*id)))
-        .flat_map(|binding| {
-            let own = Owner::local(Some(binding.id), binding.name.clone());
-            std::iter::once(own).chain(binding.borrows.iter().map(|borrow| borrow.owner.clone()))
-        })
-        .collect();
-    let frame = Rc::new(ClosureFrame {
-        outer: state.clone(),
-        params: param_owners,
-        is_move: *is_move,
-        exclusive,
-        span,
-        stored: RefCell::default(),
-    });
-    inner.closure = Some(frame.clone());
-    declare_envs(body, program, &mut inner);
-    consume_expr(body, program, &mut inner, reporter);
-    if inner.reachable {
-        check_closure_result(&frame, body, program, &inner, reporter);
-        check_closure_stores(&frame, &inner, reporter);
+    let mut entry = state.clone();
+    let (mut inner, stored) = check_call_of(closure, &captures, tasks, &entry, program, reporter);
+    // What a scope runs, it runs once.
+    let mut carried = carry_stored(&mut entry, &stored, span) && role.is_none();
+    let mut kept = stored;
+    // A borrow that one call leaves in a captured local is live when the next
+    // one starts, so the body is checked again until no call leaves a new one.
+    while carried {
+        let (again, stored) =
+            check_again(program, reporter, |again| check_call_of(closure, &captures, None, &entry, program, again));
+        inner = again;
+        carried = carry_stored(&mut entry, &stored, span);
+        kept.extend(stored);
     }
     report_captures_moved_by_the_closure(&captures, state, &inner, reporter);
 
     if *is_move {
-        check_move_captures(closure, body, span, program, state, reporter);
-        for (id, _) in captures {
+        if role == Some(ScopeRole::Task) {
+            check_task(closure, &captures, program, state, reporter);
+        } else {
+            check_move_captures(closure, body, span, program, state, reporter);
+        }
+        for &(id, _) in &captures {
             consume_local(id, span, state, reporter);
         }
     } else if reporter.diagnostics().len() == errors {
-        for (id, mode) in captures {
+        for &(id, mode) in &captures {
             let Some(binding) = state.binding_by_id(Some(id)) else { continue };
             if matches!(mode, CaptureMode::Ref | CaptureMode::RefMut) {
                 let borrow = BorrowBinding {
@@ -204,11 +195,89 @@ pub(super) fn check_closure(closure: &Expr, program: &Program, state: &mut Owner
             }
         }
     }
-    for (id, borrow) in frame.stored.take() {
-        if let Some(binding) = state.binding_by_id_mut(Some(id)) {
+    if role == Some(ScopeRole::Task) && !is_move {
+        check_task(closure, &captures, program, state, reporter);
+    }
+    if let Some(tasks) = tasks {
+        state.end_scope_tasks(tasks);
+    }
+    for (id, borrow) in kept {
+        if state.holds_scope_tasks(id) {
+            state.lend_to_tasks(id, borrow);
+        } else if let Some(binding) = state.binding_by_id_mut(Some(id)) {
             binding.borrows.push(borrow);
         }
     }
+}
+
+/// Checks one call of `closure`, started in the state `entry`. Returns the state
+/// at its end and the borrows it stored in outer locals. `tasks` is what the
+/// tasks of the `scope` that calls it borrow.
+fn check_call_of(
+    closure: &Expr,
+    captures: &[(LocalId, CaptureMode)],
+    tasks: Option<LocalId>,
+    entry: &OwnershipState,
+    program: &Program,
+    reporter: &mut Reporter,
+) -> (OwnershipState, Vec<(LocalId, BorrowBinding)>) {
+    let Expr::Closure { params, body, is_move, span } = closure else { return (entry.clone(), Vec::new()) };
+    let span = *span;
+    let mut inner = entry.clone();
+    inner.loop_boundaries.clear();
+    inner.loop_exits.clear();
+    inner.return_body = None;
+    inner.reachable = true;
+    inner.push_scope(span);
+    let param_owners = bind_params(closure, params, program, &mut inner);
+    let exclusive = captures
+        .iter()
+        .filter_map(|(id, mode)| Some((entry.binding_by_id(Some(*id))?, *mode == CaptureMode::RefMut)))
+        .flat_map(|(binding, changed)| {
+            let own = changed.then(|| Owner::local(Some(binding.id), binding.name.clone()));
+            // What a `&mut` that the closure takes with it points to is the
+            // closure's alone too.
+            let taken = move |borrow: &&BorrowBinding| changed || *is_move && borrow.mutable;
+            own.into_iter().chain(binding.borrows.iter().filter(taken).map(|borrow| borrow.owner.clone()))
+        })
+        .collect();
+    let frame = Rc::new(ClosureFrame {
+        outer: entry.clone(),
+        params: param_owners,
+        owned: captures.iter().filter(|_| *is_move).map(|(id, _)| *id).collect(),
+        role: program.scope_role(closure),
+        exclusive,
+        span,
+        stored: RefCell::default(),
+    });
+    inner.closure = Some(frame.clone());
+    if let Some(tasks) = tasks {
+        inner.open_scope(&frame.params, tasks, frame.clone());
+    }
+    declare_envs(body, program, &mut inner);
+    consume_expr(body, program, &mut inner, reporter);
+    if inner.reachable {
+        check_closure_result(&frame, body, program, &inner, reporter);
+        check_closure_stores(&frame, &inner, reporter);
+    }
+    let stored = frame.stored.take();
+    (inner, stored)
+}
+
+/// Adds the borrows a call left in outer locals to the state the next call
+/// starts in, in use for as long as the closure is, and returns whether there
+/// was a new one.
+fn carry_stored(entry: &mut OwnershipState, stored: &[(LocalId, BorrowBinding)], span: Span) -> bool {
+    let mut carried = false;
+    for (id, borrow) in stored {
+        if let Some(binding) = entry.binding_by_id_mut(Some(*id))
+            && !holds_borrow(&binding.borrows, borrow)
+        {
+            binding.borrows.push(BorrowBinding { last_use: end_of_span(span), ..borrow.clone() });
+            carried = true;
+        }
+    }
+    carried
 }
 
 /// Binds a closure's parameters. One that may hold a borrow holds one of a
@@ -267,14 +336,19 @@ pub(super) fn check_closure_result(
     }
     for origin in borrow_origins_from_expr(value, program, state) {
         let owner = &origin.owner;
+        if let Some(diagnostic) = scope_escapes(frame, owner, expr_span(value), state) {
+            reporter.push(diagnostic);
+            return;
+        }
         if owner.id.is_some_and(|id| frame.params.contains(&id)) {
             continue;
         }
-        let outer = !origin.local_escape && (owner.is_referent() || frame.outer.binding_by_id(owner.id).is_some());
+        let outer = !origin.local_escape
+            && (owner.is_referent() || owner.is_given() || frame.outer.binding_by_id(owner.id).is_some());
         let (message, note) = if !outer {
             reporter.push(escaped_origin(&origin, expr_span(value), None));
             return;
-        } else if frame.is_move {
+        } else if owner.id.is_some_and(|id| frame.owned.contains(&id)) {
             (
                 format!("a `move` closure cannot return a borrow of `{}`, which it owns", owner.name),
                 "the borrow would dangle once the closure is dropped; return an owned value",
@@ -315,14 +389,17 @@ pub(super) fn check_closure_stores(frame: &ClosureFrame, state: &OwnershipState,
     }
     let mut outer: Vec<_> = state.scopes[..frame.depth()].iter().flat_map(|scope| scope.values()).collect();
     outer.sort_by_key(|binding| binding.id);
-    for binding in outer {
+    // `lend_to_tasks` has recorded what tasks borrow.
+    for binding in outer.into_iter().filter(|binding| !state.holds_scope_tasks(binding.id)) {
         let before = frame.outer.binding_by_id(Some(binding.id)).map_or(&[][..], |before| &before.borrows);
         for borrow in &binding.borrows {
             if before.iter().any(|before| same_borrow(before, borrow) && before.created_at == borrow.created_at) {
                 continue;
             }
             if borrow.local_escape
-                || !borrow.owner.is_referent() && frame.outer.binding_by_id(borrow.owner.id).is_none()
+                || !borrow.owner.is_referent()
+                    && !borrow.owner.is_given()
+                    && frame.outer.binding_by_id(borrow.owner.id).is_none()
             {
                 reporter.push(leak(&borrow.owner, &binding.name, borrow.created_at));
                 break;
@@ -463,6 +540,14 @@ pub(super) fn type_to_ty(ty: &Type, span: Span) -> Option<Ty> {
         }
         Type::Unit => Ty::Tuple(Vec::new(), span),
         Type::Tuple(items) => Ty::Tuple(all(items)?, span),
+        Type::Array(_) => {
+            let (elem, len) = ty.as_array()?;
+            let len = match ty.array_len() {
+                Some(len) => Ty::Const(Box::new(Expr::Literal(Literal::Int(len.into()), span)), span),
+                None => type_to_ty(len, span)?,
+            };
+            Ty::Array(vec![type_to_ty(elem, span)?, len], span)
+        }
         Type::Slice(item) => Ty::Slice(Box::new(type_to_ty(item, span)?), span),
         Type::Struct(name, args) | Type::Enum(name, args) if args.is_empty() => Ty::Path(path(name), span),
         Type::Struct(name, args) | Type::Enum(name, args) => Ty::Generic { path: path(name), args: all(args)?, span },
@@ -480,7 +565,7 @@ pub(super) fn type_to_ty(ty: &Type, span: Span) -> Option<Ty> {
             is_move: *is_move,
             span,
         },
-        Type::Dyn(name) => Ty::Dyn { trait_path: path(name), span },
+        Type::Dyn(name) => Ty::Dyn { trait_path: path(name), args: Vec::new(), span },
         _ => return None,
     })
 }

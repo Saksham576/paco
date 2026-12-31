@@ -8,8 +8,8 @@ struct Fields { name: string, inner: Plain }
 #[repr(u8)]
 struct Integer { a: i32 }
 
-#[repr(packed)]
-struct Packed { a: i32 }
+#[repr(transparent)]
+struct Unknown { a: i32 }
 
 #[repr(C)]
 struct Owner {

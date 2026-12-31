@@ -1,0 +1,18 @@
+use stdlib::string;
+
+const NAME: string = "héllo";
+const PAST: i64 = 9;
+
+fn main() {
+    print("héllo".get(0..2).is_none());
+    print(NAME.get(2..3).is_none());
+    print(NAME.get(0..PAST).is_none());
+    print("abc".get(-1..2).is_none());
+    print("héllo".get(0..3).is_none());
+    let end = 2;
+    print("héllo".get(0..end).is_none());
+    quiet();
+}
+
+#[allow(string_byte_boundary)]
+fn quiet() { print("é".get(0..1).is_none()); }

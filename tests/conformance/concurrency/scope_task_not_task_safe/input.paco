@@ -1,0 +1,8 @@
+fn main() {
+    let cell = RefCell::new(1);
+    let r = &cell;
+    scope(|s| {
+        s.spawn(|| cell.set(2));
+        s.spawn(|| r.set(2));
+    });
+}

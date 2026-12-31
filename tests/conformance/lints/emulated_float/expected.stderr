@@ -1,0 +1,4 @@
+warning[PACO-L0012] input.paco:1:38: `bf16` arithmetic is emulated on this target, so it is slower than `f32`
+  note: keep the data in `bf16` and compute in `f32`; this is reported once for each type
+warning[PACO-L0012] input.paco:7:5: `f16` arithmetic is emulated on this target, so it is slower than `f32`
+  note: keep the data in `f16` and compute in `f32`; this is reported once for each type

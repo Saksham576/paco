@@ -29,7 +29,7 @@ methods<T: Numeric + Add + Mul> Box<T> {
     }
 }
 
-pub struct GetPullback<T> {
+pub struct GetPullback<T: Numeric + Add> {
     type Seed = T;
     type Gradients = Box<T>;
 

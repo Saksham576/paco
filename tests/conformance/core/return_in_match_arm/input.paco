@@ -1,0 +1,16 @@
+// A `return` with no value ends at the `,` or `)` after it, as at a `}`.
+fn show(x: Option<i64>) {
+    let n = match x {
+        None => return,
+        Some(0) => (return),
+        Some(n) => n,
+    };
+    print(n);
+}
+
+fn main() {
+    show(Some(1));
+    show(None);
+    show(Some(0));
+    show(Some(2));
+}

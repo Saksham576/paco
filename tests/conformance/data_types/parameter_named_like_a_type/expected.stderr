@@ -1,0 +1,12 @@
+error[PACO-E0317] input.paco:4:13: type parameter `T` has the name of a type of this module
+  note at input.paco:1:1: the type is declared here
+  note: give the parameter another name
+error[PACO-E0317] input.paco:7:12: type parameter `T` has the name of a type of this module
+  note at input.paco:1:1: the type is declared here
+  note: give the parameter another name
+error[PACO-E0317] input.paco:10:10: type parameter `T` has the name of a type of this module
+  note at input.paco:1:1: the type is declared here
+  note: give the parameter another name
+error[PACO-E0317] input.paco:12:12: type parameter `E` has the name of a type of this module
+  note at input.paco:2:1: the type is declared here
+  note: give the parameter another name

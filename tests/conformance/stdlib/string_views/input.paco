@@ -1,0 +1,109 @@
+//! `get`, `trim`, `split` and `lines` give parts of a string without copying
+//! it, and a `&string` of any part goes wherever another one does.
+
+use stdlib::string;
+
+const SEPARATORS: string = ",;";
+
+struct Token { text: &string, line: i64 }
+
+fn first<T>(items: &Vec<T>) -> &T { &items[0] }
+
+fn answer(yes: bool) -> &string { if yes { &"yes" } else { &"no" } }
+
+/// What a line has before its first comma, through several borrows.
+fn head(line: &string) -> &string { line.split(&",").next().unwrap().trim() }
+
+fn show(label: string, pieces: string::SplitIter) {
+    let mut line = label;
+    for piece in pieces { line += " [" + piece + "]"; }
+    print(line);
+}
+
+fn held() {
+    let text = " alpha , beta,gamma" + "";
+    let mut pieces: Vec<&string> = Vec::new();
+    for piece in text.split(&",") { pieces.push(piece); }
+    print(pieces);
+    print(first(&pieces));
+    let token = Token { text: text.get(1..6).unwrap(), line: 1 };
+    print(token.text);
+    print(token.line);
+    let beta = pieces[1].trim();
+    let shout = || beta.to_upper();
+    print(shout());
+    print(head(&text));
+    let mut counts: Map<string, i64> = Map::new();
+    counts.insert(beta.clone(), 2);
+    print(counts.get(beta));
+    match beta {
+        "beta" => print("matched"),
+        _ => print("other"),
+    }
+}
+
+fn edges() {
+    show("inner", "a,,b".split(&","));
+    show("ends", ",a,".split(&","));
+    show("empty separator", "abc".split(&""));
+    show("empty text", "".split(&","));
+    show("longer separator", "a::b:c".split(&"::"));
+    for line in "a\r\nb\n\nc\rd\n".lines() { print(line.len()); }
+    print("".lines().count());
+    print("héllo".get(1..3));
+    print("héllo".get(1..2));
+    print("héllo".get(0..7));
+    print("héllo".get(-1..2));
+    print("héllo".get(3..1));
+    print("héllo".get(6..6).unwrap().len());
+    print(" \t ".trim().len());
+}
+
+fn compared() {
+    let text = "ab,cd" + "";
+    let piece = text.split(&",").next().unwrap();
+    print(piece == "ab");
+    print("ab" != piece);
+    print(piece < "b");
+    print("b" <= piece);
+    print(piece + piece);
+    let mut all = "";
+    for part in text.split(&",") { all += part; }
+    print(all);
+}
+
+fn literals() {
+    let word = " lit ".trim();
+    let pieces = "x y".split(&" ");
+    let mark = &",";
+    let marks = SEPARATORS.split(mark);
+    // What is allocated here must not land on what the views point to.
+    let other = "z" + "z";
+    print(word);
+    print(mark);
+    for piece in pieces { print(piece); }
+    for piece in marks { print(piece); }
+    print(answer(true) + answer(false) + other);
+}
+
+fn bytes() {
+    let text = "héllo" + "";
+    let seen = text.as_bytes();
+    print(seen.len());
+    print(seen[1]);
+    let mut copy = text.to_bytes();
+    copy[0] = 72;
+    print(copy[0]);
+    print(text);
+}
+
+fn main() {
+    print(size_of<&string>());
+    print(size_of<&i64>());
+    held();
+    edges();
+    compared();
+    literals();
+    bytes();
+    print(comptime { " a-b ".trim().split(&"-").next().unwrap().clone() });
+}

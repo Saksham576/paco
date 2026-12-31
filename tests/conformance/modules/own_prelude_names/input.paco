@@ -1,0 +1,7 @@
+use log;
+
+fn main() {
+    print(log::both(12));
+    print(log::print("abc"));
+    print(log::int_to_string(3));
+}

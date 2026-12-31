@@ -1,0 +1,39 @@
+#[derive(Display)]
+struct Shown { x: i64, name: string }
+
+struct Text { value: string }
+
+fn print(s: Shown) -> i64 {
+    // The argument is this function's now.
+    s.x * 2
+}
+
+fn spawn_blocking(n: i64) -> i64 { n + 1 }
+
+fn channel(n: i64) -> i64 { n + 2 }
+
+fn int_to_string(n: i64) -> i64 { n + 3 }
+
+fn string_concat(n: i64) -> i64 { n + 4 }
+
+fn slice_take(n: i64) -> i64 { n + 5 }
+
+fn slice_of_zeros(n: i64) -> i64 { n + 6 }
+
+fn show(sum: i64) {
+    let text = Text { value: "sum " + sum.display() };
+    stdout_write_string(&(text.value + "\n"));
+}
+
+fn main() {
+    show(print(Shown { x: 4, name: "a" }));
+    show(spawn_blocking(1) + channel(1));
+    show(int_to_string(1) + string_concat(1) + slice_take(1) + slice_of_zeros(1));
+    let shown = Shown { x: 1, name: "b" };
+    stdout_write_string(&(shown.display() + "\n"));
+    let mut items = Vec::new();
+    items.push(1);
+    items.push(2);
+    items.remove(0);
+    stdout_write_string(&items.display());
+}

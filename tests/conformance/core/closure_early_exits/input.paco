@@ -1,0 +1,46 @@
+struct Wrong { text: string }
+
+methods Wrong: From<string> {
+    fn from(e: string) -> Wrong { Wrong { text: "wrapped " + e } }
+}
+
+fn check(x: i64) -> Result<i64, string> { if x > 1 { Err("big") } else { Ok(x) } }
+
+fn even(x: i64) -> Option<i64> { if x % 2 == 0 { Some(x) } else { None } }
+
+fn run(x: i64, f: move fn(i64) -> Result<(), string>) -> string {
+    match f(x) { Ok(_) => "ok", Err(e) => e }
+}
+
+fn convert(f: fn(i64) -> Result<i64, Wrong>) -> string {
+    match f(9) { Ok(_) => "ok", Err(e) => e.text }
+}
+
+fn main() {
+    // The parameter gives the type.
+    print(run(1, move |x| { check(x)?; Ok(()) }));
+    print(run(2, move |x| { check(x)?; Ok(()) }));
+    print(run(3, move |x| { if x == 3 { return Err("three"); } Ok(()) }));
+    print(convert(|x| Ok(check(x)? + 1)));
+
+    // The body and the early exits give it together.
+    let cell = Mutex::new(3);
+    let found = cell.update(|s| { if *s == 3 { return None; } Some(*s) });
+    print(found.is_none());
+    let half = |x: i64| { let e = even(x)?; Some(e / 2) };
+    print(half(8).unwrap_or(-1));
+    print(half(7).unwrap_or(-1));
+    let both = |x: i64| { if x < 0 { return Err("negative"); } Ok(x + 1) };
+    match both(-1) { Ok(n) => print(n), Err(e) => print(e) }
+    match both(1) { Ok(n) => print(n), Err(e) => print(e) }
+    let always = |x: i64| { return x * 2; };
+    print(always(4));
+
+    // An inner closure has exits of its own.
+    let outer = |x: i64| {
+        let inner = |y: i64| { if y > 1 { return "many"; } "few" };
+        print(inner(x));
+        x + 1
+    };
+    print(outer(5));
+}

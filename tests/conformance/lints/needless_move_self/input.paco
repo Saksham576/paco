@@ -1,0 +1,74 @@
+use stdlib::string;
+
+struct Area {
+    w: i64,
+    h: i64,
+    name: string,
+
+    fn area(self) -> i64 { self.w * self.h }
+    fn is_flat(self) -> bool { self.h == 0 && self.name == "flat" }
+    fn length(self) -> i64 { self.name.len() }
+    fn unused(self) {}
+
+    fn by_reference(&self) -> i64 { self.w }
+    fn into_parts(self) -> (i64, i64) { (self.w, self.h) }
+    fn title(self) -> string { self.name }
+    fn wider(self) -> Area { Area { w: self.w + 1, h: self.h, name: self.name } }
+    fn same(self) -> Area { self }
+
+    fn passed_on(self) -> string { self.title() }
+
+    #[allow(needless_move_self)]
+    fn last_look(self) -> i64 { self.w }
+}
+
+#[derive(Copy)]
+struct Point {
+    x: i64,
+
+    fn double(self) -> i64 { self.x * 2 }
+}
+
+struct Holder<T> {
+    value: T,
+
+    fn take(self) -> T { self.value }
+    fn start(self) { keep(self.value) }
+}
+
+fn keep<T>(value: T) {}
+
+struct File {
+    fd: i64,
+
+    fn close(self) -> i64 { self.fd }
+    fn drop(&mut self) { print("closed"); }
+}
+
+struct Log {
+    file: File,
+
+    fn finish(self) -> i64 { self.file.fd }
+}
+
+trait Finish {
+    fn finish(self) -> i64;
+}
+
+struct Job {
+    code: i64,
+
+    fn finish(self) -> i64 { self.code }
+}
+
+struct Count {
+    n: i64,
+
+    fn next(&mut self) -> Option<i64> {
+        self.n += 1;
+        Some(self.n)
+    }
+    fn from_ten(self) -> Count { Count { n: self.n + 10 } }
+}
+
+fn main() {}

@@ -177,6 +177,7 @@ impl Visit for Finder<'_, '_> {
             }
             Expr::Call { callee, args, .. } => {
                 match self.type_of(callee) {
+                    _ if let Some(used) = self.receiver_use(callee) => self.place(callee, used),
                     Some(ty) if ty.is_exclusive_fn() => self.place(callee, Use::Mutable),
                     Some(Type::Fn(_, _, None, ..)) => self.place(callee, Use::Shared),
                     Some(Type::Borrow { mutable, .. }) => {

@@ -19,6 +19,9 @@ pub struct Body {
     /// An `extern "C" fn`: C code may call it, by name or through a pointer.
     pub extern_c: bool,
     pub span: Span,
+    /// For the resume function of an `iter fn`, how many parameters the
+    /// `iter fn` takes (see [`crate::generator`]).
+    pub generator_params: Option<usize>,
     /// Parallel to `blocks`; empty for hand-built bodies.
     pub spans: Vec<BlockSpans>,
 }
@@ -36,6 +39,33 @@ impl Body {
 
     pub fn terminator_span(&self, block: usize) -> Span {
         self.spans.get(block).and_then(|spans| spans.terminator).unwrap_or(self.span)
+    }
+
+    /// For each block, whether control can get to it from the entry.
+    pub fn reached(&self) -> Vec<bool> {
+        let mut reached = vec![false; self.blocks.len()];
+        let mut pending = vec![0];
+        while let Some(index) = pending.pop() {
+            if std::mem::replace(&mut reached[index], true) {
+                continue;
+            }
+            pending.extend(self.blocks[index].terminator.successors().iter().map(|id| id.0 as usize));
+        }
+        reached
+    }
+
+    /// Empties the blocks control never gets to. What follows `panic(..)` or
+    /// `return` in an expression is lowered as if there were a value, and
+    /// there is none to generate code from.
+    pub fn clear_unreached(&mut self) {
+        for (index, reached) in self.reached().into_iter().enumerate() {
+            if !reached {
+                self.blocks[index] = BasicBlock { statements: Vec::new(), terminator: Terminator::Unreachable };
+                if let Some(spans) = self.spans.get_mut(index) {
+                    spans.statements.clear();
+                }
+            }
+        }
     }
 
     /// Whether `local` only views memory owned elsewhere: it is assigned an
@@ -294,14 +324,16 @@ pub enum Rvalue {
         address: Operand,
         ty: Type,
     },
-    /// Allocates `size` bytes of scratch stack storage and produces its
-    /// address — a raw, type-less buffer for compiler-internal marshaling
+    /// Allocates `size` bytes of scratch stack storage, whose byte `offset` is
+    /// at a multiple of `align`, and produces its address — a raw, type-less buffer for compiler-internal marshaling
     /// (a spawn thunk's packed captures buffer, one 8-byte slot per
     /// captured scalar — see `Lowerer::lower_spawn_via`'s own scoping
     /// note), not a real Paco value or a place any Paco-level pattern
     /// ever names.
     RawAlloc {
         size: u64,
+        align: u64,
+        offset: u64,
     },
     /// The address of the named top-level function — resolved the same
     /// way `Terminator::Call`'s `CallTarget` already is (by-name, against
@@ -322,6 +354,12 @@ pub enum Rvalue {
     /// nothing and whose thunk is the named top-level function. Its reference
     /// count is `-1`.
     StaticEnv(String),
+    /// A new generator (`crate::generator`) that runs the resume function
+    /// `resume` and owns the arguments of its `iter fn`.
+    Generator {
+        resume: String,
+        args: Vec<Operand>,
+    },
     /// The address of `ty`'s generated drop glue, or a null pointer when the
     /// type has nothing to drop. Codegen has the glue; MIR only names the
     /// type.
@@ -382,9 +420,48 @@ pub struct CallTarget(pub String);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Terminator {
     Goto(BasicBlockId),
-    SwitchInt { discriminant: Operand, targets: Vec<(i128, BasicBlockId)>, otherwise: BasicBlockId },
-    Call { target: CallTarget, args: Vec<Operand>, destination: Option<Place>, resume: BasicBlockId },
-    CallIndirect { callee: Operand, args: Vec<Operand>, destination: Option<Place>, resume: BasicBlockId },
+    SwitchInt {
+        discriminant: Operand,
+        targets: Vec<(i128, BasicBlockId)>,
+        otherwise: BasicBlockId,
+    },
+    Call {
+        target: CallTarget,
+        args: Vec<Operand>,
+        destination: Option<Place>,
+        resume: BasicBlockId,
+    },
+    CallIndirect {
+        callee: Operand,
+        args: Vec<Operand>,
+        destination: Option<Place>,
+        resume: BasicBlockId,
+        /// The parameters and result of a C function pointer; `None` for a
+        /// Paco function value.
+        c_signature: Option<Box<(Vec<Type>, Type)>>,
+    },
     Return(Operand),
+    /// Hands `value` to the caller of `next` and suspends the generator, which
+    /// goes on at `resume`. Only in the resume function of an `iter fn`.
+    Yield {
+        value: Operand,
+        resume: BasicBlockId,
+    },
     Unreachable,
+}
+
+impl Terminator {
+    /// The blocks that may run next in this body.
+    pub fn successors(&self) -> Vec<BasicBlockId> {
+        match self {
+            Terminator::Goto(target) => vec![*target],
+            Terminator::SwitchInt { targets, otherwise, .. } => {
+                targets.iter().map(|(_, target)| *target).chain([*otherwise]).collect()
+            }
+            Terminator::Call { resume, .. }
+            | Terminator::CallIndirect { resume, .. }
+            | Terminator::Yield { resume, .. } => vec![*resume],
+            Terminator::Return(_) | Terminator::Unreachable => Vec::new(),
+        }
+    }
 }

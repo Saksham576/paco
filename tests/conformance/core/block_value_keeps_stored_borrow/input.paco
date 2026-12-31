@@ -1,0 +1,41 @@
+fn first(words: &mut Vec<string>) -> i64 {
+    let kept = {
+        let mut views = Vec::new();
+        views.push(&*words);
+        views[0]
+    };
+    words.push("late");
+    kept.len()
+}
+
+fn returned() -> &Vec<string> {
+    let words: Vec<string> = Vec::new();
+    {
+        let mut views = Vec::new();
+        views.push(&words);
+        views[0]
+    }
+}
+
+fn main() {
+    let mut words: Vec<string> = Vec::new();
+    let other: Vec<string> = Vec::new();
+    let assigned = {
+        let mut view = &other;
+        view = &words;
+        view
+    };
+    words.push("late");
+    print(assigned.len());
+    let popped = if other.is_empty() {
+        let mut views = Vec::new();
+        views.push(&words);
+        views.pop()
+    } else {
+        None
+    };
+    words.push("later");
+    print(popped.is_some());
+    print(first(&mut words));
+    print(returned().len());
+}

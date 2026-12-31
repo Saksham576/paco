@@ -138,11 +138,15 @@ fn main() {
     }
     let host = std::env::var("TARGET").expect("cargo sets TARGET");
     let target_dir = runtime.join("target");
-    cargo_build(&runtime, &host, &target_dir, &[]);
-    if host.ends_with("-unknown-linux-gnu") {
-        cargo_build(&runtime, &host.replace("-gnu", "-musl"), &target_dir, &[]);
+    // The fuzz targets (`compiler/fuzz`) link no program, and their build flags
+    // would leave an instrumented runtime for the next ordinary build to link.
+    if std::env::var_os("CARGO_CFG_FUZZING").is_none() {
+        cargo_build(&runtime, &host, &target_dir, &[]);
+        if host.ends_with("-unknown-linux-gnu") {
+            cargo_build(&runtime, &host.replace("-gnu", "-musl"), &target_dir, &[]);
+        }
+        cargo_build(&runtime, &host, &target_dir.join("system-alloc"), &["system-alloc"]);
     }
-    cargo_build(&runtime, &host, &target_dir.join("system-alloc"), &["system-alloc"]);
     let windows_native_libs = if host.ends_with("-pc-windows-msvc") {
         windows_native_libs(&runtime, &host, &target_dir)
     } else {

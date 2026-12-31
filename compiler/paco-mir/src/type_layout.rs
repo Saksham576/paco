@@ -6,17 +6,19 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use paco_span::{Node, NodeMap};
 use paco_syntax::ast::{
     EnumDecl, GenericParam, GenericParamKind, Item, MethodsBlock, Module, StructDecl, Ty, generic_names,
 };
 use paco_types::{
-    ConstExpr, Dim, EnumRepr, IntWidth, Type, enum_repr, module_consts, names_autodiff_trait, struct_repr,
-    substitute_generics,
+    ConstExpr, Dim, EnumRepr, IntWidth, ReprSpec, Type, enum_repr, enum_repr_spec, module_consts, names_autodiff_trait,
+    struct_repr, substitute_generics,
 };
 
-use crate::layout::{Layout, Repr, align_up, scalar_layout, struct_layout};
+use crate::impls::{ImplTable, has_projection};
+use crate::layout::{Layout, align_up, scalar_layout, struct_layout};
 
 const DISCRIMINANT_SIZE: u64 = 8;
 
@@ -169,6 +171,8 @@ pub struct TypeLayouts<'a> {
     /// The module of the declaration whose field types are being resolved:
     /// it writes its own types without a qualifier.
     declaring_module: RefCell<Option<String>>,
+    /// The associated types of every module, for a field like `Option<I::Item>`.
+    impls: Option<Rc<ImplTable<'a>>>,
 }
 
 impl<'a> TypeLayouts<'a> {
@@ -226,6 +230,7 @@ impl<'a> TypeLayouts<'a> {
             enum_in_progress: RefCell::new(HashSet::new()),
             max_instantiations: DEFAULT_MAX_INSTANTIATIONS_PER_ITEM,
             declaring_module: RefCell::new(None),
+            impls: None,
         }
     }
 
@@ -254,7 +259,7 @@ impl<'a> TypeLayouts<'a> {
     pub fn tuple_layout(&self, items: &[Type]) -> Layout {
         let fields: Vec<(String, Layout)> =
             items.iter().enumerate().map(|(index, item)| (index.to_string(), self.layout_of(item))).collect();
-        struct_layout(&fields, Repr::C)
+        struct_layout(&fields, ReprSpec::C)
     }
 
     pub fn tuple_field(&self, items: &[Type], index: usize) -> (Type, u64) {
@@ -370,7 +375,11 @@ impl<'a> TypeLayouts<'a> {
         };
         let declared = members.iter().find(|item| item.name == "Tangent")?.default.as_ref()?;
         let substitutions: HashMap<String, Type> = generics.iter().cloned().zip(type_args.iter().cloned()).collect();
-        Some(substitute_generics(&self.resolve_ty_template(declared, &generics), &substitutions))
+        let template = self.resolve_ty_template(declared, &generics);
+        // A `T::Tangent` is the block's to name, so the table has it resolved.
+        let owner = || Type::Struct(name.to_string(), type_args.to_vec());
+        let named = self.impls.as_ref().filter(|_| has_projection(&template));
+        named.and_then(|impls| impls.tangent(&owner())).or_else(|| Some(substitute_generics(&template, &substitutions)))
     }
 
     /// `ty` with one name for each struct and enum, whichever module's name for
@@ -382,6 +391,7 @@ impl<'a> TypeLayouts<'a> {
             Type::Struct(name, args) => Type::Struct(name_of(name), all(args)),
             Type::Enum(name, args) => Type::Enum(name_of(name), all(args)),
             Type::Tuple(items) => Type::Tuple(all(items)),
+            Type::Array(args) => Type::Array(all(args)),
             Type::Pack(items) => Type::Pack(all(items)),
             Type::Slice(item) => Type::Slice(Box::new(self.canonical(item))),
             Type::Borrow { mutable, ty } => Type::Borrow { mutable: *mutable, ty: Box::new(self.canonical(ty)) },
@@ -413,6 +423,15 @@ impl<'a> TypeLayouts<'a> {
             }
             _ => None,
         })
+    }
+
+    pub fn is_union(&self, name: &str) -> bool {
+        self.struct_decls.get(name).is_some_and(|decl| decl.is_union)
+    }
+
+    /// Whether the struct `name` is `#[repr(packed)]`.
+    pub fn is_packed(&self, name: &str) -> bool {
+        self.struct_decls.get(name).is_some_and(|decl| struct_repr(decl).is_ok_and(|spec| spec.packed))
     }
 
     pub fn struct_has_method(&self, name: &str, method: &str) -> bool {
@@ -474,7 +493,7 @@ impl<'a> TypeLayouts<'a> {
             .iter()
             .map(|field| {
                 let template = self.field_template(name, &field.ty, &generic_names(&decl.generics));
-                let concrete = substitute_generics(&template, &substitutions);
+                let concrete = self.instantiated(name, &template, &substitutions);
                 let layout = self.layout_of(&concrete);
                 (field.name.clone(), concrete, layout)
             })
@@ -485,11 +504,7 @@ impl<'a> TypeLayouts<'a> {
         if has_drop {
             layout_input.push((LIVE_FIELD.to_string(), scalar_layout(&Type::Bool).expect("bool has a layout")));
         }
-        let repr = match struct_repr(&decl.attrs) {
-            Ok(paco_types::Repr::C) => Repr::C,
-            _ => Repr::Default,
-        };
-        let layout = struct_layout(&layout_input, repr);
+        let layout = struct_layout(&layout_input, struct_repr(decl).unwrap_or_default());
         let live_offset = layout.fields.iter().find(|field| field.name == LIVE_FIELD).map(|field| field.offset);
         let fields = layout
             .fields
@@ -522,11 +537,12 @@ impl<'a> TypeLayouts<'a> {
         self.check_instantiation_cap(name, type_args, "enum", &self.enum_cache);
 
         let decl = *self.enum_decls.get(name).unwrap_or_else(|| panic!("unknown enum `{name}` in layout table"));
+        let declared_align = enum_repr_spec(&decl.attrs).ok().and_then(|spec| spec.align).unwrap_or(1);
         if let Some(repr) = self.enum_repr(name) {
             let names = || decl.variants.iter().map(|variant| variant.name.clone());
-            let size = repr.width.bytes();
+            let align = declared_align.max(repr.width.bytes());
             let info = EnumInfo {
-                layout: Layout { size, align: size, fields: Vec::new() },
+                layout: Layout { size: align, align, fields: Vec::new() },
                 variants: names().map(|name| (name, Vec::new())).collect(),
                 variant_index: names().zip(repr.values.iter().map(|value| *value as u64)).collect(),
                 live_offset: None,
@@ -540,7 +556,7 @@ impl<'a> TypeLayouts<'a> {
 
         let mut max_payload_size = 0u64;
         let mut max_payload_align = 1u64;
-        let mut variants = HashMap::new();
+        let mut variants: HashMap<String, Vec<(Type, u64)>> = HashMap::new();
         let variant_index =
             decl.variants.iter().enumerate().map(|(index, variant)| (variant.name.clone(), index as u64)).collect();
         for variant in &decl.variants {
@@ -550,14 +566,14 @@ impl<'a> TypeLayouts<'a> {
                 .into_iter()
                 .map(|ty| {
                     let template = self.field_template(name, ty, &generic_names(&decl.generics));
-                    let concrete = substitute_generics(&template, &substitutions);
+                    let concrete = self.instantiated(name, &template, &substitutions);
                     let layout = self.layout_of(&concrete);
                     (concrete, layout)
                 })
                 .collect();
             let named: Vec<(String, Layout)> =
                 field_data.iter().enumerate().map(|(index, (_, layout))| (index.to_string(), layout.clone())).collect();
-            let payload = struct_layout(&named, Repr::C);
+            let payload = struct_layout(&named, ReprSpec::C);
             max_payload_size = max_payload_size.max(payload.size);
             max_payload_align = max_payload_align.max(payload.align);
             let fields = payload
@@ -565,20 +581,39 @@ impl<'a> TypeLayouts<'a> {
                 .iter()
                 .map(|field_layout| {
                     let index: usize = field_layout.name.parse().expect("positional field name");
-                    (field_data[index].0.clone(), field_layout.offset + DISCRIMINANT_SIZE)
+                    (field_data[index].0.clone(), field_layout.offset)
                 })
                 .collect();
             variants.insert(variant.name.clone(), fields);
         }
-        let align = max_payload_align.max(DISCRIMINANT_SIZE);
-        let live_offset = self.has_drop(name, &decl.methods).then_some(DISCRIMINANT_SIZE + max_payload_size);
-        let size = align_up(DISCRIMINANT_SIZE + max_payload_size + u64::from(live_offset.is_some()), align);
+        // The payload follows the tag, at the first offset aligned for every variant.
+        let payload_offset = align_up(DISCRIMINANT_SIZE, max_payload_align);
+        for (_, offset) in variants.values_mut().flatten() {
+            *offset += payload_offset;
+        }
+        let align = max_payload_align.max(DISCRIMINANT_SIZE).max(declared_align);
+        let live_offset = self.has_drop(name, &decl.methods).then_some(payload_offset + max_payload_size);
+        let size = align_up(payload_offset + max_payload_size + u64::from(live_offset.is_some()), align);
 
         let info =
             EnumInfo { layout: Layout { size, align, fields: Vec::new() }, variants, variant_index, live_offset };
         self.enum_in_progress.borrow_mut().remove(&key);
         self.enum_cache.borrow_mut().insert(key, info.clone());
         info
+    }
+
+    /// Gives the layouts the program's associated types, which a field's type
+    /// may name.
+    pub fn set_impls(&mut self, impls: Option<Rc<ImplTable<'a>>>) {
+        self.impls = impls;
+    }
+
+    /// The type of a field of `owner` for the type arguments in `bound`.
+    fn instantiated(&self, owner: &str, template: &Type, bound: &HashMap<String, Type>) -> Type {
+        match &self.impls {
+            Some(impls) => impls.field_type(owner, template, bound.clone()),
+            None => substitute_generics(template, bound),
+        }
     }
 
     /// `ty`, the type of a field of `owner`, resolved in the module that
@@ -634,6 +669,9 @@ impl<'a> TypeLayouts<'a> {
             }
             Ty::Path(path, _) => {
                 let key = path.join("::");
+                if generics.contains(&path[0]) {
+                    return Type::Generic(key);
+                }
                 if self.struct_decls.contains_key(key.as_str()) {
                     return Type::Struct(key, Vec::new());
                 }
@@ -672,6 +710,9 @@ impl<'a> TypeLayouts<'a> {
             }
             Ty::RawPointer { mutable, ty, .. } => {
                 Type::RawPointer { mutable: *mutable, ty: Box::new(self.resolve_ty_template(ty, generics)) }
+            }
+            Ty::Array(args, _) => {
+                Type::array(self.resolve_ty_template(&args[0], generics), paco_types::written_len(&args[1], generics))
             }
             Ty::Tuple(items, _) if items.is_empty() => Type::Unit,
             Ty::Tuple(items, _) => {
@@ -748,6 +789,12 @@ impl<'a> TypeLayouts<'a> {
             Type::Struct(name, args) => self.struct_layout(name, args),
             Type::Enum(name, args) => self.enum_layout(name, args),
             Type::Tuple(items) => self.tuple_layout(items),
+            Type::Array(args) => {
+                let elem = self.layout_of(&args[0]);
+                // Bounded, so that no sum of sizes overflows before `arrays::check`.
+                let size = elem.size.saturating_mul(crate::arrays::elements(ty)).min(1 << 40);
+                Layout { size, align: elem.align, fields: Vec::new() }
+            }
             Type::Generic(name) => {
                 panic!("unresolved generic type parameter `{name}` in aggregate layout (substitution bug)")
             }
@@ -789,6 +836,7 @@ pub(crate) fn is_builtin_handle(name: &str) -> bool {
             | "Receiver"
             | "JoinHandle"
             | "Generator"
+            | "LendingGenerator"
             | "TcpListener"
             | "TcpStream"
     ) || crate::glue::CellGuard::named(name).is_some()
@@ -834,7 +882,7 @@ fn prelude_struct_ty(name: &str) -> Option<Type> {
 
 fn prelude_struct_fields(name: &str) -> Vec<(&'static str, Type, u64)> {
     match name {
-        "TaskPanic" => vec![("message", Type::String, 0)],
+        "TaskPanic" => vec![("message", Type::String, 0), ("cancelled", Type::Bool, 16)],
         // The value or its counted block, then the vtable.
         "Box#dyn" | "Rc#dyn" | "Arc#dyn" => {
             let address = Type::RawPointer { mutable: false, ty: Box::new(Type::Unit) };

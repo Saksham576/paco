@@ -1,0 +1,58 @@
+module main;
+
+struct Guard<'a> {
+    p: &'a mut i64,
+
+    fn drop(&mut self) { *self.p = 5; }
+}
+
+iter fn hold(n: &mut i64) -> i64 {
+    let guard = Guard { p: n };
+    yield 1;
+    yield 2;
+}
+
+iter fn each(v: &Vec<i64>) -> i64 {
+    for x in v { yield *x; }
+}
+
+iter fn count(n: i64) -> i64 {
+    let mut i = 0;
+    while i < n {
+        yield i;
+        i += 1;
+    }
+}
+
+fn make(n: &mut i64) -> Generator<i64> {
+    hold(n)
+}
+
+fn main() {
+    let mut n = 1;
+    {
+        let mut g = hold(&mut n);
+        print(g.next());
+    }
+    print(n);
+
+    n = 1;
+    let g = make(&mut n);
+    for x in g { print(x); }
+    print(n);
+
+    n = 1;
+    print(hold(&mut n).take(1).collect<Vec<i64>>());
+    print(n);
+
+    let mut v = Vec::new();
+    v.push(1);
+    for x in each(&v) { print(x); }
+    v.push(2);
+    print(each(&v).count());
+
+    let mut c = count(v.len());
+    v.push(3);
+    print(c.next());
+    print(v.len());
+}

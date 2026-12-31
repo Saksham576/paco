@@ -1,0 +1,4 @@
+error[PACO-E0338] input.paco:1:1: an array's length cannot be negative: `[i64; -2]`
+  note: a buffer whose length is known only at run time is a `[]T` or a `Vec`
+error[PACO-E0338] input.paco:6:1: an array cannot be larger than 2 GiB: `[i64; 5000000000]`
+  note: a buffer whose length is known only at run time is a `[]T` or a `Vec`

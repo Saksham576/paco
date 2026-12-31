@@ -1,12 +1,13 @@
 //! Function values (spec §3, "Closures"). Each is a pointer to an environment
 //! `[thunk, drop_fn, captures...]`, preceded by its reference count: a stack
-//! slot for a closure that borrows, one heap block for a `move` closure and a
-//! static for a `fn` item. The count of the first and the last is `-1`, which
+//! slot for a closure that borrows, one heap block for a `move` closure or a
+//! scope's task and a static for a `fn` item. The count of the first and the last is `-1`, which
 //! drop and clone glue leave alone.
 
-use paco_types::CaptureMode;
+use paco_types::{CaptureMode, ScopeRole};
 
 use super::*;
+use crate::layout::ALLOCATOR_ALIGN;
 
 /// A local of an enclosing function that a body refers to.
 #[derive(Clone)]
@@ -56,6 +57,8 @@ impl Lowerer<'_> {
         let Type::Fn(param_tys, ret, ..) = &closure_ty else {
             panic!("closure should type-check to a function type, found {closure_ty:?}")
         };
+        // A scope's task outlives the block that writes it.
+        let is_move = is_move || self.typed.scope_roles().get(expr) == Some(&ScopeRole::Task);
         let (slots, dims_offset) = self.environment_slots(expr);
         let dims = self.dimension_captures();
         let thunk_name = fresh_thunk_name("closure");
@@ -63,16 +66,24 @@ impl Lowerer<'_> {
         self.outlined.push((thunk_name.clone(), thunk));
 
         let size = COUNT_SIZE + dims_offset + dims.len() as i64 * 8;
+        let captured = slots.iter().filter(|slot| !slot.by_ref).map(|slot| self.layouts.align_of(&slot.outer.ty));
+        let align = captured.max().unwrap_or(1).max(8);
         let header = if is_move {
             // Zeroed, so that writing a capture has no old value to drop.
-            let block = self.emit_call(CallTarget("paco_calloc".to_string()), vec![int(1), int(size)], I64);
+            let block = if align > ALLOCATOR_ALIGN {
+                let args = vec![int(1), int(size), int(align as i64), int(COUNT_SIZE)];
+                self.emit_call(CallTarget("paco_calloc_aligned".to_string()), args, I64)
+            } else {
+                self.emit_call(CallTarget("paco_calloc".to_string()), vec![int(1), int(size)], I64)
+            };
             let (Operand::Copy(Place::Local(header)) | Operand::Move(Place::Local(header))) = block else {
                 unreachable!("`paco_calloc` returns a value")
             };
             header
         } else {
             let buffer = self.declare_local(None, I64, false);
-            self.push(Statement::Assign(Place::Local(buffer), Rvalue::RawAlloc { size: size as u64 }));
+            let storage = Rvalue::RawAlloc { size: size as u64, align, offset: COUNT_SIZE as u64 };
+            self.push(Statement::Assign(Place::Local(buffer), storage));
             buffer
         };
         let env = self.offset_address(header, COUNT_SIZE);
@@ -231,6 +242,7 @@ impl Lowerer<'_> {
             args: lowered,
             destination: destination.clone(),
             resume,
+            c_signature: None,
         });
         self.switch_to(resume);
         if ty == Type::Never {
@@ -271,6 +283,7 @@ fn outline_env_drop(owned: &[&Slot], profile: Profile, span: Span) -> Body {
         profile,
         param_count: 1,
         extern_c: false,
+        generator_params: None,
         return_ty: Type::Unit,
         span,
         spans: Vec::new(),

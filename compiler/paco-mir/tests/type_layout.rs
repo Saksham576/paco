@@ -4,7 +4,7 @@ use paco_span::SourceMap;
 use paco_syntax::ast::Module;
 use paco_syntax::{lex::lex, parse::parse_module};
 
-fn parsed_module(source: &str) -> Module {
+pub(crate) fn parsed_module(source: &str) -> Module {
     let mut sources = SourceMap::new();
     let file = sources.add_file("main.paco", source);
     let mut reporter = Reporter::new();
@@ -124,6 +124,37 @@ fn repr_enum_is_as_large_as_its_integer() {
     assert_eq!((layouts.enum_layout("C", &[]).size, layouts.enum_layout("C", &[]).align), (4, 4));
     assert_eq!((layouts.enum_layout("Small", &[]).size, layouts.enum_layout("Small", &[]).align), (1, 1));
     assert_eq!(layouts.enum_layout("Plain", &[]).size, 8);
+}
+
+#[test]
+fn an_array_is_its_elements_side_by_side() {
+    let module = parsed_module("struct Pair { a: i64, b: u8 }");
+    let layouts = TypeLayouts::from_module(&module);
+    let float = paco_types::Type::Float(paco_types::FloatWidth::F32);
+    let pair = paco_types::Type::Struct("Pair".to_string(), Vec::new());
+    let array = |elem, len| {
+        paco_types::Type::array(elem, paco_types::Type::Dim(paco_types::Dim::Const(paco_types::ConstExpr::lit(len))))
+    };
+
+    assert_eq!(layouts.size_align(&array(float.clone(), 3)), (12, 4));
+    assert_eq!(layouts.size_align(&array(array(float.clone(), 4), 4)), (64, 4));
+    assert_eq!(layouts.size_align(&array(pair, 3)), (48, 8));
+    assert_eq!(layouts.size_align(&array(float, 0)), (0, 4));
+}
+
+#[test]
+fn a_union_puts_every_field_at_offset_zero() {
+    let module = parsed_module(
+        "#[repr(C)] struct S { a: u8, b: f64 } #[repr(C)] union U { x: u8, bytes: [u8; 17], s: S }
+         #[repr(C, align(32))] union Wide { x: u8 }",
+    );
+    let layouts = TypeLayouts::from_module(&module);
+
+    for field in ["x", "bytes", "s"] {
+        assert_eq!(layouts.struct_field("U", &[], field).1, 0);
+    }
+    assert_eq!((layouts.struct_layout("U", &[]).size, layouts.struct_layout("U", &[]).align), (24, 8));
+    assert_eq!((layouts.struct_layout("Wide", &[]).size, layouts.struct_layout("Wide", &[]).align), (32, 32));
 }
 
 #[test]

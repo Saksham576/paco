@@ -1,0 +1,42 @@
+module main;
+
+use stdlib::string;
+
+#[derive(Copy)]
+struct Span { start: i64 }
+
+struct Name { span: Span }
+
+struct Token { text: string, span: Span }
+
+fn read() -> Result<(string, Span), string> {
+    Ok(("x", Span { start: 2 }))
+}
+
+fn token() -> Result<Token, string> {
+    Ok(Token { text: "ab", span: Span { start: 3 } })
+}
+
+fn by_tuple() -> Result<i64, string> {
+    let (text, span) = read()?;
+    let name = Name { span };
+    Ok(text.len() + name.span.start + span.start)
+}
+
+fn by_struct() -> Result<i64, string> {
+    let Token { text, span } = token()?;
+    let name = Name { span };
+    Ok(text.len() + name.span.start + span.start)
+}
+
+fn by_unsafe() -> i64 {
+    let (text, span) = unsafe { ("abc", Span { start: 4 }) };
+    let name = Name { span };
+    text.len() + name.span.start + span.start
+}
+
+fn main() {
+    print(by_tuple().unwrap_or(0));
+    print(by_struct().unwrap_or(0));
+    print(by_unsafe());
+}

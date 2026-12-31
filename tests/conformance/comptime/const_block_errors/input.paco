@@ -1,0 +1,9 @@
+const WRONG: i64 = comptime { let a = 2; let b: string = a; 3 };
+const IMMUTABLE: i64 = comptime { let n = 1; n = 2; n };
+const OPEN: i64 = comptime { let items = Vec::new(); items.len() };
+
+fn main() {
+    print(WRONG);
+    print(IMMUTABLE);
+    print(OPEN);
+}

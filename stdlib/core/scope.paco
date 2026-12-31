@@ -1,0 +1,57 @@
+module core;
+
+/// Owns the tasks started while the closure given to `scope` runs, and those
+/// they start.
+pub struct Scope {
+    id: u64,
+
+    /// Starts a task that the scope waits for. A closure written in the call may
+    /// borrow what is declared outside the `scope` call.
+    pub fn spawn<T>(&self, f: move fn() -> T) -> ScopedHandle<T> {
+        rt_scope_select(&self);
+        ScopedHandle { scope: &self, task: spawn f() }
+    }
+
+    /// Lets at most `n` of the tasks started by the closure given to `scope`
+    /// exist at once. Starting one more suspends the closure until one ends.
+    pub fn limit(&self, n: i64) {
+        if n < 1 {
+            panic("the limit of a scope must be at least 1")
+        }
+        rt_scope_limit(&self, n as u64)
+    }
+
+    /// Cancels the scope's tasks. Each unwinds at its next suspension point.
+    pub fn cancel(&self) {
+        rt_scope_cancel(&self)
+    }
+
+    fn drop(&mut self) {
+        unsafe { rt_scope_close(self.id) }
+    }
+}
+
+/// A task started with `Scope::spawn`.
+pub struct ScopedHandle<T> {
+    scope: &Scope,
+    task: JoinHandle<T>,
+
+    /// Waits for the task and returns its result, or how it ended without one.
+    pub fn join(self) -> Result<T, TaskPanic> {
+        self.task.join()
+    }
+}
+
+/// Calls `f`, waits for every task started in the scope, and returns `f`'s
+/// result. Panics if a task of `Scope::spawn` did and nobody joined it.
+pub fn scope<R>(f: fn(&Scope) -> R) -> R {
+    let scope = Scope { id: rt_scope_open() };
+    // The result can't hold this borrow: the borrow checker sees to it where
+    // `scope` is called.
+    let lent = &scope as *const Scope;
+    let result = f(unsafe { &*lent });
+    if let Option::Some(message) = rt_scope_wait(&scope) {
+        panic(message)
+    }
+    result
+}

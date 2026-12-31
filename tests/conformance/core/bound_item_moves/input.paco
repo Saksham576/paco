@@ -1,0 +1,26 @@
+fn bound<T, I: Iter<Item = T>>(it: I, a: T, b: T) {
+    let mut a = a;
+    let mut b = b;
+    for x in it {
+        a = x;
+        b = x;
+    }
+}
+
+fn projected<I: Iter>(it: I, a: I::Item, b: I::Item) {
+    let mut a = a;
+    let mut b = b;
+    for x in it {
+        a = x;
+        b = x;
+    }
+}
+
+fn fixed<I: Iter<Item = string>>(it: I) {
+    for x in it {
+        let a = x;
+        let b = x;
+    }
+}
+
+fn main() {}

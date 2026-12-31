@@ -1,0 +1,6 @@
+error[PACO-E0307] input.paco:8:5: cannot assign to `f`: it is a function, not a variable
+error[PACO-E0307] input.paco:9:5: cannot assign to `LIMIT`: it is a constant, not a variable
+error[PACO-E0307] input.paco:10:5: cannot assign to `S`: it is a type, not a variable
+error[PACO-E0307] input.paco:11:5: cannot assign to `None`: it is an enum variant, not a variable
+error[PACO-E0307] input.paco:12:5: cannot assign to `print`: it is a function, not a variable
+

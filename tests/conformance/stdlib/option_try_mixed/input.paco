@@ -1,0 +1,18 @@
+fn first(xs: &Vec<i64>) -> Result<i64, string> {
+    let x = xs.first()?;
+    Ok(*x)
+}
+
+fn parsed(r: Result<i64, string>) -> Option<i64> {
+    Some(r?)
+}
+
+fn no_option(o: Option<i64>) -> i64 {
+    o?
+}
+
+fn not_optional(n: i64) -> Option<i64> {
+    Some(n?)
+}
+
+fn main() {}

@@ -1,0 +1,31 @@
+fn main() {
+    let mut n = 0;
+    scope(|s| {
+        s.spawn(|| n += 1);
+        s.spawn(|| n += 1);
+    });
+    scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| n += 1);
+        }
+    });
+    scope(|s| {
+        s.spawn(|| {
+            s.spawn(|| n += 1);
+            loop {}
+        });
+        n = 3;
+    });
+    let mut v: Vec<i64> = Vec::new();
+    scope(|s| {
+        let a = s.spawn(|| v.push(1));
+        let _ = a.join();
+        print(v.len());
+    });
+    scope(|s| {
+        let mut start = || {
+            s.spawn(|| v.push(1));
+        };
+        start();
+    });
+}

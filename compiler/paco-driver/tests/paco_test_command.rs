@@ -443,3 +443,32 @@ fn a_test_outside_a_project_is_compiled_with_its_own_file_only() {
     let output = test_project("lone_module", &files, "").unwrap_or_else(|error| panic!("{error}"));
     assert!(output.contains("1 passed; 0 failed"), "{output}");
 }
+
+/// A test under `tests/` is an integration test whatever `paco test` was
+/// asked to look at, and the project it belongs to is the closest `paco.mod`.
+#[test]
+fn a_test_under_tests_is_found_by_its_file_and_by_its_directory() {
+    let dir = scratch::dir("tests_by_path");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    fs::write(dir.join("paco.mod"), "module = \"demo\"\n").unwrap();
+    fs::write(dir.join("src/foo.paco"), "module src;\n\npub fn one() -> i64 {\n    1\n}\n").unwrap();
+    fs::write(
+        dir.join("tests/bar_test.paco"),
+        "module tests;\n\nuse src::foo;\n\n#[test]\nfn uses_pub() {\n    if foo::one() != 1 {\n        panic(\"bad\");\n    }\n}\n",
+    )
+    .unwrap();
+
+    for path in ["", "tests", "tests/bar_test.paco"] {
+        let cli = Cli::try_parse_from(["paco", "test", dir.join(path).to_str().unwrap()]).unwrap();
+        let output = run(cli).unwrap_or_else(|error| panic!("`{path}`: {error}"));
+        assert!(output.stdout.contains("1 passed; 0 failed"), "`{path}`: {}", output.stdout);
+    }
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_paco"))
+        .args(["test", "bar_test.paco"])
+        .current_dir(dir.join("tests"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}

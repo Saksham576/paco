@@ -1,0 +1,2 @@
+error[PACO-E0360] input.paco:2:34: cannot infer the type of this value (`Result<float, _>`); bind it with a type annotation first
+

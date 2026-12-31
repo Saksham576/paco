@@ -1,0 +1,6 @@
+error[PACO-E0370] input.paco:2:17: C passes no array by value: pass `*const f32` or `*mut f32` instead of `[f32; 4]`
+  note: `a.as_ptr()` and `a.as_mut_ptr()` give the address of an array's first element
+error[PACO-E0370] input.paco:3:19: C passes no array by value: pass `*const u8` or `*mut u8` instead of `[u8; 2]`
+  note: `a.as_ptr()` and `a.as_mut_ptr()` give the address of an array's first element
+error[PACO-E0370] input.paco:6:31: C passes no array by value: pass `*const i64` or `*mut i64` instead of `[i64; 2]`
+  note: `a.as_ptr()` and `a.as_mut_ptr()` give the address of an array's first element

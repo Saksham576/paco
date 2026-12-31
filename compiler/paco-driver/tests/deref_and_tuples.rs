@@ -40,12 +40,8 @@ fn a_tuple_pattern_must_match_the_tuple_arity() {
 
 #[test]
 fn a_module_needs_its_own_use_even_when_a_dependency_imports_it() {
-    let error = check(
-        "transitive",
-        "use stdlib::blas;\n\nfn main() {\n    print(math::Matrix<float, 2, 2>::zeros().rows())\n}\n",
-    )
-    .unwrap_err();
+    let error = check("transitive", "use stdlib::fs;\n\nfn main() {\n    io::flush();\n}\n").unwrap_err();
     assert!(error.contains("PACO-E1001"), "{error}");
-    assert!(error.contains(":4:11: module `math` is not imported in this file"), "{error}");
-    assert!(check("direct", "use stdlib::blas;\nuse stdlib::math;\n\nfn main() {\n    print(math::Matrix<float, 2, 2>::zeros().rows())\n}\n").is_ok());
+    assert!(error.contains(":4:5: module `io` is not imported in this file"), "{error}");
+    assert!(check("direct", "use stdlib::fs;\nuse stdlib::io;\n\nfn main() {\n    io::flush();\n}\n").is_ok());
 }

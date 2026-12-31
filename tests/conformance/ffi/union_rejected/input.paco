@@ -1,0 +1,20 @@
+module main;
+
+#[repr(C)]
+union Good { a: i32, b: f32 }
+
+union Plain { a: i32 }
+
+#[repr(C)]
+union Owner { s: string, v: Vec<i64>, r: &i64, t: (i32, i32) }
+
+#[repr(C)]
+union Many<T> {
+    a: i32,
+
+    fn get(&self) -> i32 { 1 }
+}
+
+methods Good { fn read(&self) -> i32 { 1 } }
+
+fn main() {}

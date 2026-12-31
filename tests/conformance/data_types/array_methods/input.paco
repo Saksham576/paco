@@ -1,0 +1,93 @@
+use stdlib::mem;
+
+const PRIMES: [i64; 4] = [2, 3, 5, 7];
+const COUNT: i64 = 3;
+
+struct Noisy {
+    id: i64,
+
+    fn drop(&mut self) { print("drop " + self.id.to_string()); }
+}
+
+struct Matrix<T, const R: i64, const C: i64> { rows: [[T; C]; R] }
+
+methods<T: Copy + Display, const R: i64, const C: i64> Matrix<T, R, C> {
+    fn transpose(&self, zero: T) -> Matrix<T, C, R> {
+        let mut rows = [[zero; R]; C];
+        for i in 0..R { for j in 0..C { rows[j][i] = self.rows[i][j]; } }
+        Matrix { rows: rows }
+    }
+
+    fn row(&self, i: i64) -> &[T; C] { &self.rows[i] }
+
+    fn set(&mut self, i: i64, j: i64, v: T) { self.rows[i][j] = v; }
+}
+
+enum Slot { Full([Noisy; 2]), Empty }
+
+fn build(flag: bool) -> [Noisy; 2] {
+    let a = Noisy { id: 20 };
+    if flag { return [a, Noisy { id: 21 }]; }
+    [Noisy { id: 22 }, a]
+}
+
+fn risky(ok: bool) -> Result<i64, string> { if ok { Result::Ok(1) } else { Result::Err("bad") } }
+
+fn partial() -> Result<i64, string> {
+    let a = [risky(true)?, risky(false)?];
+    Result::Ok(a[0])
+}
+
+fn main() {
+    print(PRIMES[2] + PRIMES.len());
+    for p in PRIMES { print(p); }
+    let bytes: [u8; 3] = [1, 2, 255];
+    print(bytes[2]);
+    print(size_of<[u8; 3]>()); print(align_of<[i32; 2]>());
+    let f: [f32; 2] = [1.5; 2];
+    print(f[0] + f[1]);
+    let mut m = Matrix { rows: [[1, 2, 3], [4, 5, 6]] };
+    m.set(0, 1, 9);
+    let t = m.transpose(0);
+    print(t.rows);
+    print(m.row(1)[2]);
+    print(m.row(0).len());
+    let empty: [Noisy; 0] = [];
+    print(empty.is_empty());
+    let s = Slot::Full([Noisy { id: 30 }, Noisy { id: 31 }]);
+    let b = build(true);
+    let c = build(false);
+    print(b[0].id + c[0].id);
+    match partial() { Result::Ok(v) => print(v), Result::Err(e) => print(e) }
+    let opts = [Option::Some(1), Option::None, Option::Some(3)];
+    for o in &opts { print(o); }
+    let sum = PRIMES.iter().map(|x| *x * 2).fold(0, |a, b| a + b);
+    print(sum);
+    let ab = ["a", "b"]; for (i, x) in ab.iter().enumerate() { print(i.to_string() + *x); }
+    let mut words = ["x", "y"];
+    let old = mem::replace(&mut words[0], "new");
+    print(old + words[0] + words[1]);
+    let boxed: Vec<[Noisy; 1]> = vec_of();
+    print(boxed.len());
+    let mut mp: Map<[i64; 2], string> = Map::new();
+    mp.insert([1, 2], "one-two");
+    print(mp.get(&[1, 2]).unwrap());
+    let arr = [Noisy { id: 40 }, Noisy { id: 41 }, Noisy { id: 42 }];
+    let mut it = arr.into_iter();
+    let first = it.next().unwrap();
+    print("took " + first.id.to_string());
+    let h = spawn work(PRIMES, 5);
+    print(h.join().unwrap());
+    let mut grid = [[0 as u8; 4]; 4];
+    grid[3][3] = 7;
+    grid[3][3] += 1;
+    print(grid[3][3]);
+    print([[1.0, 2.0], [3.0, 4.0]] == [[1.0, 2.0], [3.0, 4.0]]);
+    let units = [(), ()];
+    print(units.len());
+    let a = [1, 2, 3];
+    let view: &[]i64 = &a;
+}
+
+fn vec_of() -> Vec<[Noisy; 1]> { let mut v = Vec::new(); v.push([Noisy { id: 50 }]); v }
+fn work(p: [i64; 4], n: i64) -> i64 { p[3] + n }

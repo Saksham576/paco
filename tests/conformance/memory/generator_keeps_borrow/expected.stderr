@@ -1,0 +1,25 @@
+error[PACO-E0604] input.paco:31:5: cannot borrow `n` as shared because it is already borrowed by `g`
+  note at input.paco:29:22: first borrow is here
+  note at input.paco:32:1: the `drop` of `g` runs here and may use the borrow
+error[PACO-E0601] input.paco:37:5: borrow of local `v` cannot outlive its owner
+  note at input.paco:38:1: `v` is dropped here
+error[PACO-E0604] input.paco:43:11: cannot borrow `a` as shared because it is already borrowed by `holder`
+  note at input.paco:42:35: first borrow is here
+  note at input.paco:51:1: the `drop` of `holder` runs here and may use the borrow
+error[PACO-E0604] input.paco:46:11: cannot borrow `b` as shared because it is already borrowed by `pairs`
+  note at input.paco:45:22: first borrow is here
+  note at input.paco:51:1: the `drop` of `pairs` runs here and may use the borrow
+error[PACO-E0604] input.paco:50:11: cannot borrow `c` as shared because it is already borrowed by `kept`
+  note at input.paco:49:20: first borrow is here
+  note at input.paco:51:1: the `drop` of `kept` runs here and may use the borrow
+error[PACO-E0604] input.paco:57:11: cannot borrow `n` as shared because it is already borrowed by `g`
+  note at input.paco:56:14: first borrow is here
+  note at input.paco:58:1: the `drop` of `g` runs here and may use the borrow
+error[PACO-E0602] input.paco:63:20: borrow of local `n` is stored in `kept`, which is dropped after it
+  note: the `drop` of `kept` may use the borrow, and locals are dropped last declared first; declare `n` before `kept`
+error[PACO-E0604] input.paco:71:5: cannot borrow `v` as mutable because it is already borrowed by `g`
+  note at input.paco:69:22: first borrow is here
+  note at input.paco:72:1: the `drop` of `g` runs here and may use the borrow
+error[PACO-E0602] input.paco:75:29: a `RefCell` cannot hold `Generator<i64>`: a borrow put into it could outlive its owner
+  note: hold an owned value: a `clone()`, an `Rc` or `Arc`, or a `move fn(..)`
+

@@ -1,0 +1,45 @@
+#[derive(Display)]
+struct S { n: i64, name: string }
+
+#[derive(Display)]
+enum Fail { Missing(string), Other }
+
+struct Holder {
+    err: Fail,
+    msg: string,
+
+    fn stop(&self) { panic(self.err) }
+
+    fn say(&self) { panic(self.msg) }
+}
+
+fn show<T: Display>(value: T) { panic(value) }
+
+fn message<T>(handle: JoinHandle<T>) {
+    match handle.join() {
+        Ok(_) => print("finished"),
+        Err(e) => print(e.message()),
+    }
+}
+
+fn main() {
+    message(spawn { panic(S { n: 1, name: "s".clone() }); });
+    message(spawn { panic(Some(1)); });
+    message(spawn {
+        let mut v = Vec::new();
+        v.push("a".clone());
+        v.push("b".clone());
+        panic(v);
+    });
+    message(spawn { panic((1, "x".clone())); });
+    message(spawn { let e = Fail::Missing("file".clone()); panic(&e); });
+    message(spawn { let h = Holder { err: Fail::Missing("k".clone()), msg: "m".clone() }; h.stop(); });
+    message(spawn { let h = Holder { err: Fail::Other, msg: "m".clone() + "n" }; h.say(); });
+    message(spawn { show(Fail::Other); });
+    message(spawn { show([1, 2]); });
+    message(spawn { panic(1.5); });
+    message(spawn { panic("a".clone() + "b"); });
+    let kept = "kept".clone();
+    message(spawn { panic(kept); });
+    message(spawn { panic(); });
+}

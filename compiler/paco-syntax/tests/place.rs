@@ -4,7 +4,7 @@ use paco_diag::Reporter;
 use paco_span::{Definition, FileId, Node, NodeId, SourceMap, Span};
 use paco_syntax::ast::{Block, Expr, FnDecl, Item, Module, Visit, walk_block, walk_expr, walk_fn_decl};
 use paco_syntax::lex::lex;
-use paco_syntax::parse::{expr_span, parse_into};
+use paco_syntax::parse::{expr_span, parse_into, ty_span};
 use paco_syntax::place::number_generated;
 
 const FUNCTION: &str = "/// Counts.
@@ -118,4 +118,14 @@ fn generated_definitions_are_numbered_apart_from_the_file_they_join() {
     assert_eq!(after, before, "the positions stay those of the template");
     assert!(numbers(&after).iter().all(|node| !written.contains(node)));
     assert_eq!(numbers(&after)[0].definition, Definition::new(FileId::ROOT, Definition::FIRST_GENERATED));
+}
+
+#[test]
+fn the_type_of_self_keeps_its_place_outside_of_the_method() {
+    let source = "// é\nstruct Pair { x: i64 }\nmethods Pair { fn new() -> Pair { Self { x: 1 } } }\n";
+    let (module, sources) = parse(source);
+    let Item::Methods(block) = &module.items[1] else { panic!("{module:?}") };
+    let Some(Expr::StructLiteral { ty, .. }) = block.methods[0].body.tail.as_deref() else { panic!("{block:?}") };
+    let Some(place) = sources.text(ty_span(ty)) else { panic!("{ty:?}") };
+    assert!(["Self", "Pair"].contains(&place), "{place}");
 }

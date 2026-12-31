@@ -1,0 +1,7 @@
+error[PACO-E0501] input.paco:14:11: use of moved value `item`
+  note at input.paco:11:22: value moved here
+error[PACO-E0606] input.paco:20:29: cannot move `item` while it is borrowed
+  note at input.paco:19:22: first borrow is here
+error[PACO-E0501] input.paco:35:25: use of moved value `r`
+  note at input.paco:34:25: value moved here
+

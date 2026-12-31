@@ -1,0 +1,12 @@
+error[PACO-E0604] input.paco:7:5: cannot borrow `words` as mutable because it is already borrowed by `kept`
+  note at input.paco:4:20: first borrow is here
+  note at input.paco:8:5: borrow is still used here
+error[PACO-E0601] input.paco:13:5: borrow of local `words` cannot outlive its owner
+  note at input.paco:18:1: `words` is dropped here
+error[PACO-E0604] input.paco:28:5: cannot borrow `words` as mutable because it is already borrowed by `assigned`
+  note at input.paco:25:16: first borrow is here
+  note at input.paco:29:11: borrow is still used here
+error[PACO-E0604] input.paco:37:5: cannot borrow `words` as mutable because it is already borrowed by `popped`
+  note at input.paco:32:20: first borrow is here
+  note at input.paco:38:11: borrow is still used here
+

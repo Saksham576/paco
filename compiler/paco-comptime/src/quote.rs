@@ -5,6 +5,7 @@ use paco_syntax::ast::{
     self, Block, Expr, FnDecl, Item, Literal, MatchArm, MethodsBlock, MutVisit, Pat, QuoteBody, SPLICED_LIST,
     SPLICED_NAME, SPLICED_VARIANT, Stmt, Ty,
 };
+use paco_syntax::lex::TokenKind;
 use paco_syntax::parse::expr_span;
 use paco_types::{ConstExpr, Dim, FloatWidth, IntWidth, Type};
 
@@ -62,13 +63,24 @@ impl Splicer<'_> {
     /// The name an identifier-position `#(name)` evaluates to.
     fn name(&mut self, splice: &Expr) -> Option<String> {
         match self.value(expr_span(splice)) {
-            Some(Splice::String(name)) => Some(name),
+            Some(Splice::String(name)) => self.checked_name(name),
             Some(_) => {
                 self.fail("an identifier-position splice must evaluate to a string");
                 None
             }
             None => None,
         }
+    }
+
+    /// `name`, unless it is more than a name: `Code::join` renders code and
+    /// parses it again, so anything else here would become code.
+    fn checked_name(&mut self, name: String) -> Option<String> {
+        let is_position = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit());
+        if is_position || is_identifier(&name) {
+            return Some(name);
+        }
+        self.fail(&format!("an identifier-position splice must evaluate to a name, found {name:?}"));
+        None
     }
 
     /// The pieces of the `Vec<Code>` the list splice `splice` evaluated to.
@@ -223,7 +235,9 @@ impl Splicer<'_> {
                     None => {}
                 }
             }
-            Ty::Generic { args, .. } | Ty::Tuple(args, _) => args.iter_mut().for_each(|arg| self.ty(arg)),
+            Ty::Generic { args, .. } | Ty::Tuple(args, _) | Ty::Array(args, _) => {
+                args.iter_mut().for_each(|arg| self.ty(arg))
+            }
             Ty::AssocBinding(_, inner, _)
             | Ty::Slice(inner, _)
             | Ty::Borrow { ty: inner, .. }
@@ -248,7 +262,11 @@ impl Splicer<'_> {
     fn function(&mut self, function: &mut FnDecl) {
         if let Some(name) = function.name_splice.take() {
             match self.value(expr_span(&name)) {
-                Some(Splice::String(name)) => function.name = name,
+                Some(Splice::String(name)) => {
+                    if let Some(name) = self.checked_name(name) {
+                        function.name = name;
+                    }
+                }
                 Some(_) => self.error = Some("a function-name splice must evaluate to a string".to_string()),
                 None => {}
             }
@@ -321,7 +339,11 @@ impl MutVisit for Splicer<'_> {
                 let mut base = args[0].clone();
                 self.visit_expr_mut(&mut base);
                 match self.value(span) {
-                    Some(Splice::String(field)) => *expr = Expr::Field { base: Box::new(base), field, span },
+                    Some(Splice::String(field)) => {
+                        if let Some(field) = self.checked_name(field) {
+                            *expr = Expr::Field { base: Box::new(base), field, span };
+                        }
+                    }
                     Some(_) => self.error = Some("an identifier-position splice must evaluate to a string".to_string()),
                     None => {}
                 }
@@ -422,24 +444,46 @@ pub(crate) fn render(code: &QuoteBody) -> String {
     paco_syntax::fmt::format_quote_body(code)
 }
 
+/// The tokens of `text`, or `None` when it doesn't lex.
+fn tokens(text: &str) -> Option<Vec<paco_syntax::lex::Token>> {
+    let mut sources = paco_span::SourceMap::new();
+    let file = sources.add_file("<Code>", text);
+    let mut reporter = paco_diag::Reporter::new();
+    let tokens = paco_syntax::lex::lex(sources.source(file).unwrap_or(""), file, &mut reporter);
+    (!reporter.has_errors()).then_some(tokens)
+}
+
+/// The span of `name` when it lexes as one identifier and nothing else.
+fn identifier_span(name: &str) -> Option<Span> {
+    match tokens(name)?.as_slice() {
+        [token, rest @ ..]
+            if token.kind == TokenKind::Identifier
+                && token.lexeme == name
+                && rest.iter().all(|token| token.kind == TokenKind::Eof) =>
+        {
+            Some(token.span)
+        }
+        _ => None,
+    }
+}
+
+fn is_identifier(name: &str) -> bool {
+    identifier_span(name).is_some()
+}
+
 /// `Code::ident`: the expression naming `name`, which must lex as one
 /// identifier.
 pub(crate) fn ident(name: &str) -> Result<QuoteBody, String> {
-    let mut sources = paco_span::SourceMap::new();
-    let file = sources.add_file("<Code::ident>", name);
-    let mut reporter = paco_diag::Reporter::new();
-    let tokens = paco_syntax::lex::lex(sources.source(file).unwrap_or(""), file, &mut reporter);
-    match tokens.as_slice() {
-        [token, rest @ ..]
-            if token.kind == paco_syntax::lex::TokenKind::Identifier
-                && token.lexeme == name
-                && rest.iter().all(|token| token.kind == paco_syntax::lex::TokenKind::Eof)
-                && !reporter.has_errors() =>
-        {
-            Ok(QuoteBody::Expr(Expr::Ident(name.to_string(), token.span)))
-        }
-        _ => Err(format!("Code::ident expects an identifier, found {name:?}")),
+    match identifier_span(name) {
+        Some(span) => Ok(QuoteBody::Expr(Expr::Ident(name.to_string(), span))),
+        None => Err(format!("Code::ident expects an identifier, found {name:?}")),
     }
+}
+
+/// How many `unsafe` and `extern` tokens `text` has.
+fn native_tokens(text: &str) -> usize {
+    let is_native = |kind| matches!(kind, TokenKind::Unsafe | TokenKind::Extern);
+    tokens(text).map_or(0, |tokens| tokens.iter().filter(|token| is_native(token.kind)).count())
 }
 
 /// The pattern an expression `Code` spells: a name binds it, `T::V(..)`
@@ -449,7 +493,7 @@ fn expr_to_pat(expr: &Expr) -> Option<Pat> {
         Expr::Ident(name, span) => Pat::Ident(name.clone(), *span),
         Expr::Literal(literal, span) => Pat::Literal(literal.clone(), *span),
         Expr::Tuple(items, span) => Pat::Tuple(items.iter().map(expr_to_pat).collect::<Option<_>>()?, *span),
-        Expr::AssociatedCall { ty: Ty::Path(path, _) | Ty::Generic { path, .. }, function, args, span } => {
+        Expr::AssociatedCall { ty: Ty::Path(path, _) | Ty::Generic { path, .. }, function, args, span, .. } => {
             let mut path = path.clone();
             path.push(function.clone());
             Pat::Enum { path, fields: args.iter().map(expr_to_pat).collect::<Option<_>>()?, span: *span }
@@ -489,6 +533,10 @@ pub(crate) fn join(pieces: Vec<QuoteBody>, separator: &str) -> Result<QuoteBody,
         }
     }
     let joined = rendered.join(separator);
+    // A dependency is searched for native code as it is written (`PACO-E1010`), and a string hides from that.
+    if native_tokens(&joined) > rendered.iter().map(|piece| native_tokens(piece)).sum() {
+        return Err("a Code::join separator cannot contain `unsafe` or `extern`; write it in a `quote`".to_string());
+    }
     let wrapped = format!("fn __code_join__() {{ {joined} }}");
     let mut sources = paco_span::SourceMap::new();
     let file = sources.add_file("<Code::join>", &wrapped);
@@ -532,6 +580,7 @@ pub(crate) fn type_to_ty(ty: &Type, span: Span) -> Ty {
             Ty::RawPointer { mutable: *mutable, ty: Box::new(type_to_ty(ty, span)), span }
         }
         Type::Slice(ty) => Ty::Slice(Box::new(type_to_ty(ty, span)), span),
+        Type::Array(args) => Ty::Array(args.iter().map(|arg| type_to_ty(arg, span)).collect(), span),
         Type::Tuple(items) => Ty::Tuple(items.iter().map(|item| type_to_ty(item, span)).collect(), span),
         Type::Fn(params, ret, extern_abi, is_unsafe, is_move) => Ty::Fn {
             params: params.iter().map(|param| type_to_ty(param, span)).collect(),
@@ -546,7 +595,9 @@ pub(crate) fn type_to_ty(ty: &Type, span: Span) -> Ty {
         Type::Generic(name) => path(name),
         Type::TypeValue(_) => path("type"),
         Type::Unknown | Type::Error => Ty::Infer(span),
-        Type::Dyn(name) => Ty::Dyn { trait_path: name.split("::").map(str::to_string).collect(), span },
+        Type::Dyn(name) => {
+            Ty::Dyn { trait_path: name.split("::").map(str::to_string).collect(), args: Vec::new(), span }
+        }
         Type::Dim(Dim::Dyn) => Ty::DynDim(span),
         Type::Dim(Dim::Const(value)) if let Some(value) = value.as_lit() => {
             Ty::Const(Box::new(Expr::Literal(Literal::Int(value.into()), span)), span)
@@ -578,6 +629,13 @@ pub(crate) fn resolve_ty(ty: &Ty, enums: &crate::EnumVariants) -> Type {
             Type::RawPointer { mutable: *mutable, ty: Box::new(resolve_ty(ty, enums)) }
         }
         Ty::Slice(ty, _) => Type::Slice(Box::new(resolve_ty(ty, enums))),
+        Ty::Array(args, _) => {
+            let len = match &args[1] {
+                Ty::Path(path, _) => Type::Generic(path.join("::")),
+                len => paco_types::written_len(len, &[]),
+            };
+            Type::array(resolve_ty(&args[0], enums), len)
+        }
         Ty::Path(path, _) => nominal(path.join("::"), Vec::new(), enums),
         Ty::Generic { path, args, .. } => {
             nominal(path.join("::"), args.iter().map(|arg| resolve_ty(arg, enums)).collect(), enums)

@@ -1,0 +1,41 @@
+#[derive(Copy)]
+struct Id { index: i64 }
+
+struct Pair<T> { left: T, name: string }
+
+struct Entry { name: string, id: Id }
+
+struct Table {
+    entries: Vec<Entry>,
+
+    fn first(&self) -> Option<Id> { Some(self.entries[0].id) }
+
+    fn plain(&self) -> Id { self.entries[0].id }
+}
+
+fn owned(table: Table) -> Id { table.entries[0].id }
+
+fn index_of(id: Id) -> i64 { id.index }
+
+fn left<T: Copy>(pairs: &Vec<Pair<T>>) -> T { pairs[0].left }
+
+fn main() {
+    let mut entries: Vec<Entry> = Vec::new();
+    entries.push(Entry { name: "a", id: Id { index: 7 } });
+    let table = Table { entries };
+    print(table.plain().index);
+    match table.first() {
+        Some(id) => print(id.index),
+        None => print(0),
+    }
+    print(index_of(table.entries[0].id));
+    let stored = Entry { name: "b", id: table.entries[0].id };
+    print(stored.id.index);
+    print(table.entries[0].name);
+    print(owned(table).index);
+
+    let mut pairs = Vec::new();
+    pairs.push(Pair { left: Id { index: 9 }, name: "p" });
+    print(left(&pairs).index);
+    print(pairs[0].name);
+}

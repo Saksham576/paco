@@ -1,0 +1,45 @@
+16
+8
+[ alpha ,  beta, gamma]
+ alpha 
+alpha
+1
+BETA
+alpha
+Some(2)
+matched
+inner [a] [] [b]
+ends [] [a] []
+empty separator [abc]
+empty text []
+longer separator [a] [b:c]
+1
+1
+0
+3
+0
+Some(é)
+None
+None
+None
+None
+0
+0
+true
+false
+true
+false
+abab
+abcd
+lit
+,
+x
+y
+
+;
+yesnozz
+6
+195
+72
+héllo
+a

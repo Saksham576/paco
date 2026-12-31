@@ -1,0 +1,22 @@
+error[PACO-E0601] input.paco:3:46: borrow of local `s` cannot outlive its owner
+  note at input.paco:3:55: `s` is dropped here
+error[PACO-E0601] input.paco:5:47: borrow of local `s` cannot outlive its owner
+  note at input.paco:5:61: `s` is dropped here
+error[PACO-E0601] input.paco:7:49: borrow of local `s` cannot outlive its owner
+  note at input.paco:7:59: `s` is dropped here
+error[PACO-E0601] input.paco:9:43: borrow of local `s` cannot outlive its owner
+  note at input.paco:9:67: `s` is dropped here
+error[PACO-E0601] input.paco:14:5: borrow of local `s` cannot outlive its owner
+  note at input.paco:15:1: `s` is dropped here
+error[PACO-E0601] input.paco:19:5: borrow of local `sep` cannot outlive its owner
+  note at input.paco:20:1: `sep` is dropped here
+error[PACO-E0602] input.paco:27:5: borrow of local `sep` is stored in `piece`, which outlives it; `sep` is dropped at the end of this scope
+  note at input.paco:30:5: `sep` is dropped here
+error[PACO-E0607] input.paco:33:5: cannot assign to `text` while it is borrowed
+  note at input.paco:32:16: first borrow is here
+  note at input.paco:34:11: borrow is still used here
+error[PACO-E0606] input.paco:36:10: cannot move `text` while it is borrowed
+  note at input.paco:35:16: first borrow is here
+  note at input.paco:37:11: borrow is still used here
+error[PACO-E0601] input.paco:38:9: borrow of temporary value cannot outlive its owner
+error[PACO-E0601] input.paco:40:9: borrow of temporary value cannot outlive its owner

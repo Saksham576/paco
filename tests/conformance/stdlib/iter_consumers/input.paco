@@ -41,7 +41,7 @@ fn main() {
     print(c.nth(1));
     print(c.last());
 
-    let words = "to be or not to be".split(&" ");
+    let words = "to be or not to be".split(&" ").collect<Vec<&string>>();
     print(words.iter().any(|w| **w == "or"));
     print(words.iter().all(|w| w.len() == 2));
     print(words.iter().position(|w| **w == "not"));

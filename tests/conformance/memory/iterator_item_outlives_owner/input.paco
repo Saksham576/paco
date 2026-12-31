@@ -1,0 +1,31 @@
+module main;
+
+struct Pieces {
+    text: &string,
+    separator: &string,
+    done: bool,
+
+    pub fn next(&mut self) -> Option<&string> {
+        if self.done {
+            return None;
+        }
+        self.done = true;
+        Some(self.text)
+    }
+}
+
+fn pieces(text: &string, separator: &string) -> Pieces {
+    Pieces { text: text, separator: separator, done: false }
+}
+
+fn collected(text: string) -> Vec<&string> {
+    let mut found: Vec<&string> = Vec::new();
+    for piece in pieces(&text, &"x") {
+        found.push(piece);
+    }
+    found
+}
+
+fn main() {
+    print(collected("a" + "b")[0]);
+}

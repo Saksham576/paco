@@ -2,8 +2,13 @@ module geo;
 
 pub struct Point {
     pub x: i64,
+    label: Label,
+}
+
+struct Label {
+    text: string,
 }
 
 pub fn origin() -> Point {
-    Point { x: 3 }
+    Point { x: 3, label: Label { text: "origin" } }
 }

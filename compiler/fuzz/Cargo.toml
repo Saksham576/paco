@@ -1,0 +1,50 @@
+[package]
+name = "paco-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: libFuzzer needs a nightly toolchain, and nothing here is
+# part of what `cargo build --workspace` builds.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+paco-diag = { path = "../paco-diag" }
+paco-driver = { path = "../paco-driver", default-features = false }
+paco-mir = { path = "../paco-mir" }
+paco-span = { path = "../paco-span" }
+paco-syntax = { path = "../paco-syntax" }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "lex_parse"
+path = "fuzz_targets/lex_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "check"
+path = "fuzz_targets/check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lower"
+path = "fuzz_targets/lower.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = "line-tables-only"
+overflow-checks = true
+debug-assertions = true
