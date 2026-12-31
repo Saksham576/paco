@@ -2891,6 +2891,26 @@ cannot declare them (`PACO-E0379`). They remain free after a dot or a path.
   dependency that uses `extern` or `unsafe` must be listed in `ffi` (§18). See
   [RFC 0014, packages](https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md).
 
+### Which version of a dependency
+
+`paco get` reads the `paco.mod` of the project and of each module it leads to, and
+writes one version of each module to `paco.lock`.
+
+1. Two tags are compatible when they have the same major version, or the same minor
+   version while the major is 0. A pre-release is lower than its release. A tag that
+   is not a semantic version is compatible only with itself.
+2. Of the compatible tags that are asked for, the highest is used. A higher tag that
+   exists but that no `paco.mod` asks for is never used.
+3. Two incompatible tags of one module are an error that names both and the modules
+   that lead to each. An error writes nothing.
+4. A tag in the project's own `paco.mod` is raised when a dependency asks for a
+   higher compatible one, and `paco get` says so.
+5. `branch`, `rev` and `path` count only in the project's own `paco.mod`, where they
+   replace every other request for that module. In a dependency's they are an error,
+   unless the project lists the module itself.
+6. A `use` in the project's own files names a module of the project's own
+   `[dependencies]`, even when a dependency brings the module in.
+
 ### What a release may change
 
 1. A version is `MAJOR.MINOR.PATCH`. The compiler, the runtime and the standard
@@ -3471,8 +3491,8 @@ ffi = ["example.com/team/fastlib"]
 "example.com/team/fastlib" = "v1.2.0"
 ```
 
-- `ffi` is optional. Each entry equals a key of `[dependencies]`; any other entry
-  makes the manifest malformed.
+- `ffi` is optional. Each entry equals a key of `[dependencies]`, or a module that a
+  dependency needs; any other entry makes the manifest malformed.
 - A program that imports, directly or through another module, a module with an
   `extern` or `unsafe` token from a dependency that is not listed is an error
   (`PACO-E1010`). A token in a `quote` template counts. The words in a comment or a
