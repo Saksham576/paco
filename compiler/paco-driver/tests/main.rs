@@ -41,6 +41,7 @@ mod iterator_protocol;
 mod iterator_protocol_compiled;
 mod leak_check;
 mod lints;
+mod lsp;
 mod matrix_shapes;
 mod module_fetch;
 mod new_command;

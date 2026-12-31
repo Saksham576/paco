@@ -588,68 +588,75 @@ pub fn infer_module_with_imports<'a>(
     imports: &[(String, &Module)],
     reporter: &mut Reporter,
 ) -> Result<TypedModule<'a>, TypeError> {
+    let typed = infer_module_partially(module, imports, reporter);
+    if reporter.has_errors() { Err(TypeError) } else { Ok(typed) }
+}
+
+/// [`infer_module_with_imports`] for an editor: also gives what was found out
+/// about a module that has errors. Nothing after type checking can use that.
+pub fn infer_module_partially<'a>(
+    module: &'a Module,
+    imports: &[(String, &Module)],
+    reporter: &mut Reporter,
+) -> TypedModule<'a> {
     let mut program = run_checks_with_imports(module, imports, reporter);
     lints::check(module, imports, &program, reporter);
 
-    if reporter.has_errors() {
-        Err(TypeError)
-    } else {
-        let assoc_types = program.assoc_entries();
-        let type_projections = program.own_type_projections();
-        let impls = program.own_impls(module);
-        let own_methods = program.own_methods();
-        let own_types = std::mem::take(&mut program.own_types);
-        let atoms = program.atoms.into_inner();
-        let mut atoms_by_local: HashMap<LocalId, Vec<String>> = HashMap::new();
-        let mut names: Vec<&String> = atoms.keys().collect();
-        names.sort();
-        for name in names {
-            match &atoms[name].source {
-                AtomSource::Value(id) | AtomSource::Extent { local: id, .. } => {
-                    atoms_by_local.entry(*id).or_default().push(name.clone())
-                }
-                AtomSource::Param(_) | AtomSource::Unknown => {}
+    let assoc_types = program.assoc_entries();
+    let type_projections = program.own_type_projections();
+    let impls = program.own_impls(module);
+    let own_methods = program.own_methods();
+    let own_types = std::mem::take(&mut program.own_types);
+    let atoms = program.atoms.into_inner();
+    let mut atoms_by_local: HashMap<LocalId, Vec<String>> = HashMap::new();
+    let mut names: Vec<&String> = atoms.keys().collect();
+    names.sort();
+    for name in names {
+        match &atoms[name].source {
+            AtomSource::Value(id) | AtomSource::Extent { local: id, .. } => {
+                atoms_by_local.entry(*id).or_default().push(name.clone())
             }
+            AtomSource::Param(_) | AtomSource::Unknown => {}
         }
-        let mut shapes = program.shapes.into_inner();
-        shapes.sort_by_key(|row| (row.span.file_id(), row.span.start()));
-        let mut generic_calls: Vec<GenericCall> = program.generic_calls.into_inner().into_values().collect();
-        generic_calls.sort_by_key(|call| (call.span.file_id(), call.span.start(), call.span.end()));
-        Ok(TypedModule {
-            impls,
-            own_methods,
-            assoc_types,
-            type_projections,
-            projections: program.fn_projections.take(),
-            dyn_traits: program.traits.iter().map(|(name, info)| (name.clone(), info.id.clone())).collect(),
-            own_types,
-            trait_calls: program.trait_calls.take(),
-            atoms,
-            atoms_by_local,
-            shapes,
-            types: program.types.into_inner(),
-            param_types: program.param_types.into_inner(),
-            return_types: program.return_types.into_inner(),
-            call_generics: program.call_generics.into_inner(),
-            call_targets: program.call_targets.into_inner(),
-            const_paths: program.const_paths.into_inner(),
-            const_types: program.const_types.into_inner(),
-            coercions: program.coercions.into_inner(),
-            see_through: program.see_through.into_inner(),
-            dyn_methods: program.traits.iter().map(|(name, info)| (name.clone(), info.method_order.clone())).collect(),
-            self_types: program.self_types.into_inner(),
-            referent_matches: program.referent_matches.into_inner(),
-            value_calls: program.value_calls.into_inner(),
-            borrowed_matches: program.borrowed_matches.into_inner(),
-            seen_through: program.seen_through.into_inner(),
-            union_bases: program.union_bases.into_inner(),
-            captures: program.captures.into_inner(),
-            scope_roles: program.scope_roles.into_inner(),
-            locals: program.locals,
-            task_types: program.task_types,
-            generic_calls,
-            _module: PhantomData,
-        })
+    }
+    let mut shapes = program.shapes.into_inner();
+    shapes.sort_by_key(|row| (row.span.file_id(), row.span.start()));
+    let mut generic_calls: Vec<GenericCall> = program.generic_calls.into_inner().into_values().collect();
+    generic_calls.sort_by_key(|call| (call.span.file_id(), call.span.start(), call.span.end()));
+    TypedModule {
+        impls,
+        own_methods,
+        assoc_types,
+        type_projections,
+        projections: program.fn_projections.take(),
+        dyn_traits: program.traits.iter().map(|(name, info)| (name.clone(), info.id.clone())).collect(),
+        own_types,
+        trait_calls: program.trait_calls.take(),
+        atoms,
+        atoms_by_local,
+        shapes,
+        types: program.types.into_inner(),
+        param_types: program.param_types.into_inner(),
+        return_types: program.return_types.into_inner(),
+        call_generics: program.call_generics.into_inner(),
+        call_targets: program.call_targets.into_inner(),
+        const_paths: program.const_paths.into_inner(),
+        const_types: program.const_types.into_inner(),
+        coercions: program.coercions.into_inner(),
+        see_through: program.see_through.into_inner(),
+        dyn_methods: program.traits.iter().map(|(name, info)| (name.clone(), info.method_order.clone())).collect(),
+        self_types: program.self_types.into_inner(),
+        referent_matches: program.referent_matches.into_inner(),
+        value_calls: program.value_calls.into_inner(),
+        borrowed_matches: program.borrowed_matches.into_inner(),
+        seen_through: program.seen_through.into_inner(),
+        union_bases: program.union_bases.into_inner(),
+        captures: program.captures.into_inner(),
+        scope_roles: program.scope_roles.into_inner(),
+        locals: program.locals,
+        task_types: program.task_types,
+        generic_calls,
+        _module: PhantomData,
     }
 }
 
