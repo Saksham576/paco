@@ -10573,11 +10573,8 @@ fn check_args_with_secondary(
     let callee = callee.map(|(name, generics)| (span, name, generics));
     if args.len() != expected.len() {
         let noun = if expected.len() == 1 { "argument" } else { "arguments" };
-        let diagnostic = Diagnostic::error(
-            "PACO-E0305",
-            span,
-            format!("expected {} {noun}, found {}", expected.len(), args.len()),
-        );
+        let diagnostic =
+            Diagnostic::error("PACO-E0305", span, format!("expected {} {noun}, found {}", expected.len(), args.len()));
         reporter.push(match secondary {
             Some(declaration) => diagnostic.with_secondary(declaration, "declared here"),
             None => diagnostic,
