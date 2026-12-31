@@ -10,6 +10,9 @@ prints it.
 
 ### Fixed
 
+- `&v` on an `Rc` or `Arc` is accepted where a `&T` is expected, as the guide says, and
+  an argument that is a `&mut T` is accepted for a `&T` parameter
+  ([#629](https://github.com/pacolang/paco/issues/629)).
 - `paco build script` and `paco clean script`, with a source file that has no
   extension, refuse to run. They wrote the executable over the source and deleted it
   ([#616](https://github.com/pacolang/paco/issues/616)).
