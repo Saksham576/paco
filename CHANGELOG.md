@@ -8,6 +8,13 @@ prints it.
 
 ## [Unreleased]
 
+### Changed
+
+- After an edit, `paco build`, `paco run` and `paco test` generate machine code only for
+  the functions near the change and take the rest from the build cache. The binary is the
+  same as the one of a clean build, and `PACO_CACHE_VERIFY=1` checks that
+  ([#645](https://github.com/pacolang/paco/issues/645)).
+
 ### Fixed
 
 - `paco build script` and `paco clean script`, with a source file that has no
