@@ -8,6 +8,14 @@ prints it.
 
 ## [Unreleased]
 
+### Added
+
+- `paco lsp` is a language server for any editor: errors while you type, also in a file
+  with a syntax error, types and documentation on hover, go to definition, references,
+  rename across the project, document symbols, formatting and quick fixes. The VS Code
+  extension is in `editors/vscode`
+  ([#438](https://github.com/pacolang/paco/issues/438)).
+
 ## [0.1.0-rc.1] - 2026-12-31
 
 ### Added
