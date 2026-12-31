@@ -7375,6 +7375,7 @@ fn infer_closure_call(
         let actual = infer_expr(arg, program, context, reporter);
         let actual = resolve_against_expected(param, actual, context);
         recache(program, arg, &actual);
+        let actual = boxes::lend_shared(arg, param, actual, program);
         let actual = coerce(arg, param, actual, program, context, reporter);
         if actual != Type::Never && !compatible(&actual, param) {
             reporter.push(mismatch_diagnostic(paco_syntax::parse::expr_span(arg), "", param, &actual));
@@ -10604,6 +10605,7 @@ fn check_args_with_secondary(
             separate_open_params(actual, program, context)
         };
         let actual = named::subsume_dyn(expected, actual, program);
+        let actual = boxes::lend_shared(arg, expected, actual, program);
         let actual = coerce(arg, &substitute_generics(expected, substitutions), actual, program, context, reporter);
         take_unproved();
         if !unify_type(expected, &actual, substitutions) {

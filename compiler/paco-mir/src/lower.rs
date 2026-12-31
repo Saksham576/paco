@@ -3720,6 +3720,19 @@ impl<'a> Lowerer<'a> {
         let mut place = self.lower_box_place(expr);
         self.unopened = outer;
         for _ in 0..boxes {
+            if let Type::Borrow { ty: owner, .. } = &ty
+                && let Type::Struct(name, args) = owner.as_ref()
+                && self.is_counted(name)
+            {
+                let opened = Type::Borrow { mutable: false, ty: Box::new(args[0].clone()) };
+                let handle =
+                    Operand::Copy(Place::Deref { address: Box::new(Operand::Copy(place)), ty: owner.as_ref().clone() });
+                let value = self.cell_call("value", vec![handle], opened.clone());
+                let (Operand::Copy(value) | Operand::Move(value)) = value else { panic!("a borrow is a place") };
+                place = value;
+                ty = opened;
+                continue;
+            }
             let (held, opened) = match &ty {
                 Type::Borrow { mutable, ty } => {
                     let held = self.boxed(ty).expect("the type checker found a `Box`").clone();

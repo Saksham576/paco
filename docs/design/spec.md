@@ -262,7 +262,8 @@ its own pattern bound, since the guard may still reject the arm. `print`, the
 
 `let b = a;` moves a `&mut T` binding. Passing one as an argument or using it as
 a receiver reborrows it for the call, so it stays usable afterwards: with
-`v: &mut Vec<i64>`, `g(v); g(v);` is accepted.
+`v: &mut Vec<i64>`, `g(v); g(v);` is accepted, also when the parameter of `g` is a
+`&Vec<i64>`. A variable or a field of type `&T` takes `&*v`.
 
 To take a value out of a place that cannot be moved from, such as a field
 reached through `&mut`, put another one in: `mem::replace(&mut self.name, name)`
@@ -675,7 +676,9 @@ fn eval(e: &Expr) -> i64 {
 2. `Box::new(value)` makes a box and `b.into_inner()` takes the value back out.
 3. A box is used like the value in it. Field access, method calls and indexing
    see through it, and where a type is expected `&Box<T>` is accepted as `&T` and
-   `&mut Box<T>` as `&mut T`. Changing the value, or calling a `&mut self` method
+   `&mut Box<T>` as `&mut T`. In the same places `&Rc<T>` and `&Arc<T>` are accepted
+   as `&T`, and pointers inside pointers are all looked through, so `&Arc<Box<T>>` is
+   a `&T` too. An `Rc<dyn Trait>` or `Arc<dyn Trait>` is not. Changing the value, or calling a `&mut self` method
    on it, needs a `mut` binding of the box (`PACO-E0307`).
 4. `*b` is the value itself, a place of type `T`. `*b = v` replaces it.
    `let x = *b;` moves it out and uses the box up, like `into_inner`, when `b` is

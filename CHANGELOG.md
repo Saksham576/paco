@@ -18,6 +18,9 @@ prints it.
 - `paco explain E0302` covers every type mismatch, and not only patterns. Indexing a `Map`
   suggests `get` or `insert`, and an array where a `Vec` is expected suggests `collect`
   ([#631](https://github.com/pacolang/paco/issues/631)).
+- `&v` on an `Rc` or `Arc` is accepted where a `&T` is expected, as the guide says, and
+  an argument that is a `&mut T` is accepted for a `&T` parameter
+  ([#629](https://github.com/pacolang/paco/issues/629)).
 - `paco build script` and `paco clean script`, with a source file that has no
   extension, refuse to run. They wrote the executable over the source and deleted it
   ([#616](https://github.com/pacolang/paco/issues/616)).
