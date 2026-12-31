@@ -7,7 +7,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{Value, json};
 
-struct Client {
+pub(crate) struct Client {
     server: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
@@ -17,7 +17,7 @@ struct Client {
 }
 
 impl Client {
-    fn start(dir: &Path) -> Self {
+    pub(crate) fn start(dir: &Path) -> Self {
         Self::start_with(dir, &json!({}))
     }
 
@@ -85,13 +85,13 @@ impl Client {
         }
     }
 
-    fn ask(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) fn ask(&mut self, method: &str, params: Value) -> Value {
         let response = self.request(method, params);
         assert!(response.get("error").is_none(), "{method}: {response}");
         response["result"].clone()
     }
 
-    fn open(&mut self, file: &Path, text: &str) {
+    pub(crate) fn open(&mut self, file: &Path, text: &str) {
         self.notify(
             "textDocument/didOpen",
             json!({"textDocument": {"uri": uri(file), "languageId": "paco", "version": 1, "text": text}}),
@@ -116,11 +116,11 @@ impl Client {
         }
     }
 
-    fn at(&mut self, method: &str, file: &Path, position: (u32, u32)) -> Value {
+    pub(crate) fn at(&mut self, method: &str, file: &Path, position: (u32, u32)) -> Value {
         self.ask(method, place(file, position))
     }
 
-    fn finish(mut self) {
+    pub(crate) fn finish(mut self) {
         assert_eq!(self.ask("shutdown", Value::Null), Value::Null);
         self.notify("exit", Value::Null);
         assert!(self.server.wait().expect("the server should answer").success());
@@ -149,12 +149,12 @@ fn range(line: u32, from: u32, to: u32) -> Value {
 }
 
 /// A copy of `tests/query/geo`, to change.
-struct Geo {
-    root: tempfile::TempDir,
+pub(crate) struct Geo {
+    pub(crate) root: tempfile::TempDir,
 }
 
 impl Geo {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().expect("the project should be writable");
         let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/query/geo");
         fs::create_dir(root.path().join("shape")).expect("the project should be writable");
@@ -164,16 +164,16 @@ impl Geo {
         Self { root }
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }
 
-    fn write(&self, name: &str, text: &str) -> PathBuf {
+    pub(crate) fn write(&self, name: &str, text: &str) -> PathBuf {
         fs::write(self.file(name), text).expect("the project should be writable");
         self.file(name)
     }
 
-    fn read(&self, name: &str) -> String {
+    pub(crate) fn read(&self, name: &str) -> String {
         fs::read_to_string(self.file(name)).expect("the project should be writable")
     }
 }

@@ -5,15 +5,17 @@
 //! definition is known by the place of its name, so two analyses of programs
 //! that share a file agree on it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use paco_diag::Reporter;
 use paco_span::{FileId, SourceMap, Span};
 use paco_syntax::ast::{
     Attribute, AttributeArg, Block, ClosureParam, ConstDecl, Expr, FnDecl, FnSignature, GenericParam, GenericParamKind,
-    Item, MatchArm, Module, Param, Pat, QuoteBody, Stmt, Ty, VariantFields, base_method_name, written_name,
+    Item, MatchArm, MethodsBlock, Module, Param, Pat, QuoteBody, Stmt, Ty, UsePathKind, VariantFields,
+    base_method_name, copy_bounded, has_derive, written_name,
 };
 use paco_syntax::defaults::is_default_block;
+use paco_syntax::fmt::format_ty;
 use paco_syntax::lex::{Token, TokenKind, lex};
 use paco_syntax::parse::{expr_span, pat_span};
 use paco_types::{Type, TypedModule};
@@ -73,6 +75,25 @@ pub(crate) struct Def {
     /// The bytes where a local can be named.
     pub(crate) scope: Option<Place>,
     pub(crate) ty: Option<Type>,
+    /// The parts of the signature, of a function or a method.
+    pub(crate) function: Option<Signature>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Signature {
+    /// Each type parameter, and what it must satisfy.
+    pub(crate) generics: Vec<(String, Vec<String>)>,
+    pub(crate) params: Vec<Parameter>,
+    /// `()` when it returns nothing.
+    pub(crate) returns: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Parameter {
+    pub(crate) name: String,
+    pub(crate) ty: String,
+    /// `copy`, `move`, `borrow` or `borrow_mut`: what a call does to the value.
+    pub(crate) mode: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,6 +154,28 @@ impl Index {
     pub(crate) fn type_at(&self, file: FileId, offset: usize) -> Option<&(Place, Type)> {
         let around = self.types.iter().filter(|(place, _)| place.touches(file, offset));
         around.min_by_key(|(place, _)| place.end - place.start)
+    }
+
+    /// The items of a file and the parts of each, in the order of the source.
+    /// A method of a `methods` block stands by itself.
+    pub(crate) fn outline(&self, file: FileId) -> Vec<(&Def, Vec<&Def>)> {
+        let is_listed = |def: &Def| {
+            def.place.file == file && !matches!(def.kind, Kind::Local | Kind::Param | Kind::TypeParam | Kind::Module)
+        };
+        let is_inside =
+            |def: &Def, owner: &Def| owner.whole.start <= def.whole.start && def.whole.end <= owner.whole.end;
+        let is_part = |def: &Def| {
+            def.owner.is_some_and(|owner| self.defs[owner].place.file == file && is_inside(def, &self.defs[owner]))
+        };
+        let items = self.defs.iter().enumerate().filter(|(_, def)| is_listed(def) && !is_part(def));
+        let mut items: Vec<(&Def, Vec<&Def>)> = items
+            .map(|(id, item)| {
+                let parts = self.defs.iter().filter(|def| def.owner == Some(id) && is_listed(def) && is_part(def));
+                (item, parts.collect())
+            })
+            .collect();
+        items.sort_by_key(|(item, _)| item.place);
+        items
     }
 
     pub(crate) fn uses_of(&self, def: DefId) -> impl Iterator<Item = &Use> {
@@ -200,6 +243,16 @@ pub(crate) struct Builder<'a> {
     locals: HashMap<paco_resolve::LocalId, DefId>,
     params: HashMap<DefId, Vec<DefId>>,
     context: Context,
+    /// The types whose values are copied.
+    copied: HashSet<String>,
+}
+
+/// The type or trait some methods are declared for.
+struct Owner<'o> {
+    name: &'o str,
+    def: Option<DefId>,
+    path: String,
+    generics: &'o [GenericParam],
 }
 
 impl<'a> Builder<'a> {
@@ -207,7 +260,7 @@ impl<'a> Builder<'a> {
     /// entry's first: after them come the ones derives made.
     pub(crate) fn new(
         sources: &'a SourceMap,
-        entry: &'a Module,
+        (entry, entry_path): (&'a Module, &str),
         discovered: &'a [DiscoveredFile],
         prelude: Option<&'a Module>,
         written: &[usize],
@@ -219,7 +272,7 @@ impl<'a> Builder<'a> {
                 lines: std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect(),
             })
             .collect();
-        let mut modules = vec![(entry, String::new(), String::new())];
+        let mut modules = vec![(entry, String::new(), entry_path.to_string())];
         modules.extend(discovered.iter().map(|file| (&file.module, file.qualifier.clone(), file.use_path.clone())));
         let mut builder = Self {
             sources,
@@ -230,12 +283,29 @@ impl<'a> Builder<'a> {
             locals: HashMap::new(),
             params: HashMap::new(),
             context: Context::default(),
+            copied: HashSet::new(),
         };
-        if let Some(name) = &entry.name {
-            modules[0].2.clone_from(&name.name);
-        }
         builder.index.prelude = prelude.map(|_| modules.len());
         modules.extend(prelude.map(|prelude| (prelude, "core".to_string(), "stdlib::core".to_string())));
+        // The modules of projects are written `geo/shape`.
+        let decls = modules.iter().flat_map(|(module, ..)| &module.items).filter_map(|item| match item {
+            Item::Use(decl) if decl.kind == UsePathKind::Domain => decl.path.last(),
+            _ => None,
+        });
+        let of_projects: HashSet<&String> = decls.collect();
+        for (_, name, path) in modules.iter_mut().skip(1) {
+            if of_projects.contains(name) && !path.starts_with("stdlib::") {
+                *path = path.replace("::", "/");
+            }
+        }
+        for item in modules.iter().flat_map(|(module, ..)| &module.items) {
+            let copied = match item {
+                Item::Struct(decl) if decl.is_copy() => &decl.name,
+                Item::Enum(decl) if has_derive(&decl.attrs, "Copy") => &decl.name,
+                _ => continue,
+            };
+            builder.copied.insert(copied.clone());
+        }
         for (at, (module, _, path)) in modules.iter().enumerate() {
             let count = written.get(at).copied().unwrap_or(module.items.len());
             builder.modules.push((module, count));
@@ -337,6 +407,7 @@ impl<'a> Builder<'a> {
             owner: None,
             scope: None,
             ty: None,
+            function: None,
         });
         self.index.uses.push(Use { place, def: id, kind: UseKind::Declaration, shorthand: false });
         Some(id)
@@ -369,6 +440,7 @@ impl<'a> Builder<'a> {
                 owner: None,
                 scope: None,
                 ty: None,
+                function: None,
             });
             if declared.end > 0 {
                 self.index.uses.push(Use { place: declared, def: id, kind: UseKind::Declaration, shorthand: false });
@@ -386,8 +458,10 @@ impl<'a> Builder<'a> {
         let declared = match item {
             Item::Fn(function) => {
                 let signature = self.function_signature(function);
-                self.define(&function.name, Kind::Function, whole, signature)
-                    .map(|id| (id, &function.name, function.is_pub))
+                self.define(&function.name, Kind::Function, whole, signature).map(|id| {
+                    self.index.defs[id].function = Some(self.parts(FunctionParts::from(function), &[]));
+                    (id, &function.name, function.is_pub)
+                })
             }
             Item::Const(decl) => {
                 let signature = visible(decl.is_pub, self.one_line(whole, whole.end));
@@ -403,7 +477,8 @@ impl<'a> Builder<'a> {
                         let signature = visible(is_pub, self.one_line(place, place.end));
                         self.member(&decl.name, id, &field.name, Kind::Field, place, signature, is_pub);
                     }
-                    self.members(&decl.name, Some(id), &decl.methods, &decl.consts, false);
+                    let owner = self.owner(&decl.name, id, &decl.generics);
+                    self.members(&owner, &decl.methods, &decl.consts, false);
                     self.assoc_types(&decl.name, id, &decl.assoc_types);
                 }
                 id.map(|id| (id, &decl.name, decl.is_pub))
@@ -426,7 +501,8 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
-                    self.members(&decl.name, Some(id), &decl.methods, &decl.consts, false);
+                    let owner = self.owner(&decl.name, id, &decl.generics);
+                    self.members(&owner, &decl.methods, &decl.consts, false);
                     self.assoc_types(&decl.name, id, &decl.assoc_types);
                 }
                 id.map(|id| (id, &decl.name, decl.is_pub))
@@ -439,18 +515,20 @@ impl<'a> Builder<'a> {
                         let place = self.place(method.span);
                         let end = method.body.as_ref().map_or(place.end, |body| self.place(body.span).start);
                         let signature = self.one_line(place, end);
-                        self.member(&decl.name, id, &method.name, Kind::Method, place, signature, true);
+                        let method_id = self.member(&decl.name, id, &method.name, Kind::Method, place, signature, true);
+                        if let Some(method_id) = method_id {
+                            let parts = self.parts(FunctionParts::from(method), &decl.generics);
+                            self.index.defs[method_id].function = Some(parts);
+                        }
                     }
-                    self.members(&decl.name, Some(id), &[], &decl.consts, true);
+                    let owner = self.owner(&decl.name, id, &decl.generics);
+                    self.members(&owner, &[], &decl.consts, true);
                     self.assoc_types(&decl.name, id, &decl.assoc_types);
                 }
                 id.map(|id| (id, &decl.name, decl.is_pub))
             }
             Item::Methods(block) if !is_default_block(block) => {
-                if let Some(target) = target_name(&block.target) {
-                    let owner = names.items.get(&target).copied();
-                    self.members(&target, owner, &block.methods, &block.consts, block.trait_ref.is_some());
-                }
+                self.declare_methods(block, module, names);
                 None
             }
             Item::Extern(block) => {
@@ -458,6 +536,7 @@ impl<'a> Builder<'a> {
                     let place = self.place(function.span);
                     let signature = format!("extern \"{}\" {}", block.abi, self.one_line(place, place.end));
                     if let Some(id) = self.define(&function.name, Kind::Function, place, signature) {
+                        self.index.defs[id].function = Some(self.parts(FunctionParts::from(function), &[]));
                         self.publish(id, module, true);
                         names.items.insert(function.name.clone(), id);
                     }
@@ -470,6 +549,20 @@ impl<'a> Builder<'a> {
             self.publish(id, module, is_pub);
             names.items.insert(name.clone(), id);
         }
+    }
+
+    fn declare_methods(&mut self, block: &'a MethodsBlock, module: &str, names: &Names) {
+        let Some(target) = target_name(&block.target) else { return };
+        let def = names.items.get(&target).copied();
+        let path = match def {
+            Some(def) => self.index.defs[def].path.clone(),
+            None if module.is_empty() => written_name(&target),
+            // `stdlib::string` is the module of the methods of `string`.
+            None if module.rsplit([':', '/']).next() == Some(target.as_str()) => module.to_string(),
+            None => format!("{module}::{}", written_name(&target)),
+        };
+        let owner = Owner { name: &target, def, path, generics: &block.generics };
+        self.members(&owner, &block.methods, &block.consts, block.trait_ref.is_some());
     }
 
     /// Gives an item, and what was declared inside it, its path.
@@ -513,21 +606,18 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn members(
-        &mut self,
-        of: &str,
-        owner: Option<DefId>,
-        methods: &'a [FnDecl],
-        consts: &'a [ConstDecl],
-        of_trait: bool,
-    ) {
-        let prefix = owner.map_or_else(|| written_name(of), |owner| self.index.defs[owner].path.clone());
+    fn owner<'o>(&self, name: &'o str, def: DefId, generics: &'o [GenericParam]) -> Owner<'o> {
+        Owner { name, def: Some(def), path: self.index.defs[def].path.clone(), generics }
+    }
+
+    fn members(&mut self, owner: &Owner<'_>, methods: &'a [FnDecl], consts: &'a [ConstDecl], of_trait: bool) {
         for method in methods {
             let signature = self.function_signature(method);
             if let Some(id) = self.define(&method.name, Kind::Method, self.place(method.span), signature) {
+                self.index.defs[id].function = Some(self.parts(FunctionParts::from(method), owner.generics));
                 let def = &mut self.index.defs[id];
-                (def.owner, def.is_pub, def.path) = (owner, method.is_pub, format!("{prefix}::{}", def.name));
-                self.add_member(of, &method.name, id, of_trait);
+                (def.owner, def.is_pub, def.path) = (owner.def, method.is_pub, format!("{}::{}", owner.path, def.name));
+                self.add_member(owner.name, &method.name, id, of_trait);
             }
         }
         for constant in consts {
@@ -535,8 +625,9 @@ impl<'a> Builder<'a> {
             let signature = visible(constant.is_pub, self.one_line(place, place.end));
             if let Some(id) = self.define(&constant.name, Kind::Const, place, signature) {
                 let def = &mut self.index.defs[id];
-                (def.owner, def.is_pub, def.path) = (owner, constant.is_pub, format!("{prefix}::{}", def.name));
-                self.add_member(of, &constant.name, id, of_trait);
+                (def.owner, def.is_pub, def.path) =
+                    (owner.def, constant.is_pub, format!("{}::{}", owner.path, def.name));
+                self.add_member(owner.name, &constant.name, id, of_trait);
             }
         }
     }
@@ -546,6 +637,33 @@ impl<'a> Builder<'a> {
             let place = self.place(assoc.span);
             let signature = self.one_line(place, place.end);
             self.member(of, owner, &assoc.name, Kind::AssocType, place, signature, true);
+        }
+    }
+
+    /// `outer` has the type parameters of the type the function is in.
+    fn parts(&self, function: FunctionParts<'_>, outer: &[GenericParam]) -> Signature {
+        let text = |ty: &Ty| written_name(&format_ty(ty));
+        let generics = function.generics.iter().filter(|param| !matches!(param.kind, GenericParamKind::Projection));
+        let mut copied: HashSet<&str> = self.copied.iter().map(String::as_str).collect();
+        let bounded = copy_bounded(function.generics).into_iter().chain(copy_bounded(outer)).collect::<Vec<_>>();
+        copied.extend(bounded.iter().map(String::as_str));
+        let params = function.params.iter().map(|param| Parameter {
+            name: match &param.pattern {
+                Pat::Ident(name, _) => name.clone(),
+                pattern => self.text(self.place(pat_span(pattern))).to_string(),
+            },
+            ty: text(&param.ty),
+            mode: match &param.ty {
+                Ty::Borrow { mutable: true, .. } => "borrow_mut",
+                Ty::Borrow { .. } => "borrow",
+                ty if is_copied(ty, &copied) => "copy",
+                _ => "move",
+            },
+        });
+        Signature {
+            generics: generics.map(|param| (param.name.clone(), param.bounds.iter().map(text).collect())).collect(),
+            params: params.collect(),
+            returns: function.return_ty.map_or_else(|| "()".to_string(), text),
         }
     }
 
@@ -1281,6 +1399,50 @@ impl<'a> Builder<'a> {
 
 fn bounds_of(param: &GenericParam) -> Vec<String> {
     param.bounds.iter().filter_map(target_name).collect()
+}
+
+/// What a function and a method without a body have in common.
+struct FunctionParts<'f> {
+    generics: &'f [GenericParam],
+    params: &'f [Param],
+    return_ty: Option<&'f Ty>,
+}
+
+impl<'f> From<&'f FnDecl> for FunctionParts<'f> {
+    fn from(function: &'f FnDecl) -> Self {
+        Self { generics: &function.generics, params: &function.params, return_ty: function.return_ty.as_ref() }
+    }
+}
+
+impl<'f> From<&'f FnSignature> for FunctionParts<'f> {
+    fn from(function: &'f FnSignature) -> Self {
+        Self { generics: &function.generics, params: &function.params, return_ty: function.return_ty.as_ref() }
+    }
+}
+
+/// Whether passing a `ty` leaves the caller its value. `copied` has the types
+/// and the type parameters that are `Copy`.
+fn is_copied(ty: &Ty, copied: &HashSet<&str>) -> bool {
+    match ty {
+        Ty::Path(path, _) => path.last().is_some_and(|name| {
+            copied.contains(name.as_str()) || matches!(name.as_str(), "bool" | "char") || is_number(name)
+        }),
+        Ty::Generic { path, args, .. } => {
+            path.last().is_some_and(|name| copied.contains(name.as_str()))
+                && args.iter().all(|arg| is_copied(arg, copied))
+        }
+        Ty::Tuple(items, _) => items.iter().all(|item| is_copied(item, copied)),
+        Ty::Array(args, _) => args.first().is_some_and(|item| is_copied(item, copied)),
+        Ty::Borrow { mutable, .. } => !mutable,
+        Ty::Fn { extern_abi, .. } => extern_abi.is_some(),
+        Ty::RawPointer { .. } | Ty::Never(_) => true,
+        _ => false,
+    }
+}
+
+fn is_number(name: &str) -> bool {
+    let is_int = matches!(name, "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64");
+    is_int || paco_types::FloatWidth::from_name(name).is_some()
 }
 
 fn visible(is_pub: bool, text: String) -> String {

@@ -315,7 +315,7 @@ impl<W: Write> Server<W> {
             let uses = program.uses_at(file, offset);
             let Some(used) = uses.last() else { return Ok(Value::Null) };
             let def = program.range(program.def(used.def).place);
-            let found = server.workspace.references(&def);
+            let found = server.workspace.references(&def, &program.files[file.index()]);
             let found = found.iter().filter(|found| with_declaration || found.kind != UseKind::Declaration);
             Ok(found.map(|found| server.file_location(&found.range)).collect())
         })
@@ -367,7 +367,6 @@ impl<W: Write> Server<W> {
 
     fn symbols(&self, program: &Program, file: FileId) -> Value {
         let text = program.text(file);
-        let defs = &program.analysis.index.defs;
         let symbol = |def: &Def, children: Vec<Value>| {
             json!({
                 "name": def.name,
@@ -378,23 +377,9 @@ impl<W: Write> Server<W> {
                 "children": children,
             })
         };
-        let is_symbol = |def: &Def| {
-            def.place.file == file && !matches!(def.kind, Kind::Local | Kind::Param | Kind::TypeParam | Kind::Module)
-        };
-        let is_inside =
-            |def: &Def, owner: &Def| owner.whole.start <= def.whole.start && def.whole.end <= owner.whole.end;
-        let children = |owner: usize| -> Vec<Value> {
-            let parts = defs.iter().filter(|def| def.owner == Some(owner) && is_symbol(def));
-            parts.filter(|def| is_inside(def, &defs[owner])).map(|def| symbol(def, Vec::new())).collect()
-        };
-        defs.iter()
-            .enumerate()
-            .filter(|(_, def)| is_symbol(def))
-            // A method of a `methods` block stands by itself.
-            .filter(|(_, def)| {
-                def.owner.is_none_or(|owner| defs[owner].place.file != file || !is_inside(def, &defs[owner]))
-            })
-            .map(|(id, def)| symbol(def, children(id)))
+        let items = program.analysis.index.outline(file).into_iter();
+        items
+            .map(|(item, parts)| symbol(item, parts.into_iter().map(|part| symbol(part, Vec::new())).collect()))
             .collect()
     }
 

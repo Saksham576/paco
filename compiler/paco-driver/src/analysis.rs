@@ -24,12 +24,12 @@ use paco_syntax::ast::{FnDecl, Module, MutVisit, Ty};
 use paco_types::offered::Offered;
 
 use super::{
-    CheckedProgram, ParsedFile, apply_stdlib_method_hint, apply_tensor_missing_library_hint, check_compiler_version,
-    declared_module, dependency_order, derived_items, discover_used_files, evaluate_comptime, is_integration_test_file,
-    is_prelude_file, is_test_file, load_prelude, load_project_manifest, lowering, merge_project_siblings,
-    merge_test_items, or_current, parent_dir, parse_file, project_root, report_unimported_modules,
-    resolve_array_lengths, resolve_names_from_imports, tested_files, unique_names, validate_test_attribute_placement,
-    visible_imports,
+    CheckedProgram, ParsedFile, ProjectManifest, apply_stdlib_method_hint, apply_tensor_missing_library_hint,
+    check_compiler_version, declared_module, dependency_order, derived_items, discover_used_files, evaluate_comptime,
+    is_integration_test_file, is_prelude_file, is_test_file, load_prelude, load_project_manifest, lowering,
+    merge_project_siblings, merge_test_items, or_current, parent_dir, parse_file, project_root,
+    report_unimported_modules, resolve_array_lengths, resolve_names_from_imports, stdlib_root, tested_files,
+    unique_names, validate_test_attribute_placement, visible_imports,
 };
 
 pub(crate) use index::{Def, DefId, Index, Kind, Place, Use, UseKind, type_text};
@@ -206,7 +206,8 @@ fn check(
     let derived = passes.run(|reporter| derived_items(&module, &imports, reporter, &mut output));
     module.items.extend(derived.and_then(Result::ok).unwrap_or_default());
 
-    let mut index = index::Builder::new(&sources, &module, &discovered, prelude.as_ref(), &written);
+    let path = module_path(file, entry_dir, project.as_ref(), &module);
+    let mut index = index::Builder::new(&sources, (&module, &path), &discovered, prelude.as_ref(), &written);
     let mut tasks = Vec::new();
     let mut offered = Vec::new();
     let entry = std::iter::once((None, &module));
@@ -265,6 +266,23 @@ fn check(
     }
     let diagnostics = passes.found.diagnostics().to_vec();
     Ok(Analysis { sources: program.sources, diagnostics, index, offered })
+}
+
+/// The path a `use` of the entry's own module has: the ones of a standard
+/// library's file and of a project's directory are known by where they are.
+fn module_path(file: &Path, dir: &Path, project: Option<&Result<ProjectManifest, String>>, module: &Module) -> String {
+    let (file, dir) = (canonical(file), canonical(dir));
+    if let Ok(inside) = file.strip_prefix(canonical(&stdlib_root())) {
+        let name = inside.components().next().map(|name| Path::new(name.as_os_str()).with_extension(""));
+        return format!("stdlib::{}", name.unwrap_or_default().display());
+    }
+    if let Some(Ok(project)) = project
+        && let Ok(inside) = dir.strip_prefix(canonical(&project.project_dir))
+    {
+        let names = inside.components().map(|name| name.as_os_str().to_string_lossy().into_owned());
+        return std::iter::once(project.manifest.module.clone()).chain(names).collect::<Vec<_>>().join("/");
+    }
+    module.name.as_ref().map(|name| name.name.clone()).unwrap_or_default()
 }
 
 /// Empties the body of each function the cursor isn't in, except the ones

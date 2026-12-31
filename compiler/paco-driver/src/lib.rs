@@ -17,6 +17,7 @@ mod lsp;
 pub mod manifest;
 mod module_names;
 pub mod pkg_cache;
+mod query;
 pub mod safetensors;
 #[cfg(test)]
 mod scratch;
@@ -25,6 +26,7 @@ mod unstable;
 
 pub use deep_stack::with_deep_stack;
 pub use json::{RUN_HAS_NO_JSON, run_json, usage_error};
+pub use query::QueryCommands;
 
 use clap::{Parser, Subcommand};
 use paco_diag::{Diagnostic, Reporter, Severity};
@@ -146,6 +148,21 @@ pub enum Commands {
         #[arg(long, hide = true)]
         stdio: bool,
     },
+    /// Answers one question about a program, always in the JSON of `--json`.
+    Query {
+        #[command(subcommand)]
+        command: QueryCommands,
+    },
+    /// Prints the edits that rename a definition in the whole project, in the
+    /// JSON of `--json`. It refuses when the program would mean something else.
+    Rename {
+        /// `<file>:<line>:<column>`, or a path such as `geo/shape::area`.
+        symbol: String,
+        new_name: String,
+        /// Makes the edits.
+        #[arg(long)]
+        write: bool,
+    },
     /// Prints the type of every `let` that has dimensions, and where each
     /// dimension name was bound.
     Shapes {
@@ -196,6 +213,11 @@ fn emit(reporter: &Reporter, sources: &SourceMap) -> String {
 }
 
 impl Commands {
+    /// Whether it prints what `--json` does also without the flag.
+    pub fn is_for_tools(&self) -> bool {
+        matches!(self, Commands::Query { .. } | Commands::Rename { .. })
+    }
+
     pub fn denies_warnings(&self) -> bool {
         match self {
             Commands::Build { deny_warnings, .. }
@@ -398,7 +420,7 @@ pub struct DriverOutput {
 }
 
 pub fn run(cli: Cli) -> Result<DriverOutput, String> {
-    if !cli.json {
+    if !cli.json && !cli.command.is_for_tools() {
         return deep_stack::with_deep_stack(|| run_command(cli));
     }
     if matches!(cli.command, Commands::Run { .. }) {
@@ -458,6 +480,8 @@ fn run_command(cli: Cli) -> Result<DriverOutput, String> {
         Commands::Guide { topic } => {
             guide::guide(topic.as_deref()).map(|stdout| DriverOutput { stdout, stderr: String::new() })
         }
+        Commands::Query { command } => query::query(&command),
+        Commands::Rename { symbol, new_name, write } => query::rename(&symbol, &new_name, write),
         Commands::Shapes { file } => shapes_file(file),
         Commands::Lsp { .. } if json::active() => {
             Err("`paco lsp` always speaks JSON-RPC and takes no --json".to_string())

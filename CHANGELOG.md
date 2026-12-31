@@ -19,6 +19,11 @@ prints it.
   the items of a module or type, what is in scope, the variants a `match` still lacks,
   the missing fields of a struct, and modules with the `use` they need
   ([#639](https://github.com/pacolang/paco/issues/639)).
+- `paco query` answers one question about a program in JSON: the type of an expression,
+  a definition, its uses, a signature with what a call does to each argument, the
+  documentation, and what a file declares. `paco rename` renames a definition in the
+  whole project, and refuses when the program would mean something else
+  ([#281](https://github.com/pacolang/paco/issues/281)).
 
 ### Fixed
 

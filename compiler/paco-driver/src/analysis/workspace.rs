@@ -148,6 +148,22 @@ impl Workspace {
         self.programs.clear();
     }
 
+    /// The errors of the programs analysed so far. One in a file that several
+    /// share counts once.
+    pub(crate) fn error_count(&self) -> usize {
+        let programs = self.programs.values().filter_map(|program| program.as_ref().as_ref().ok());
+        let places: HashSet<_> = programs
+            .flat_map(|program| {
+                let errors = program.analysis.diagnostics.iter().filter(|found| found.severity() == Severity::Error);
+                errors.map(|found| {
+                    let span = found.primary().span;
+                    (program.files.get(span.file_id().index()), span.start(), found.code())
+                })
+            })
+            .collect();
+        places.len()
+    }
+
     /// The analysis that starts at `entry`.
     pub(crate) fn program(&mut self, entry: &Path) -> Rc<Result<Program, String>> {
         if let Some(program) = self.programs.get(entry) {
@@ -187,10 +203,10 @@ impl Workspace {
 
     /// Every program that may use what `path` declares: those of the files of
     /// its project, tests included.
-    fn programs_around(&mut self, path: &Path) -> Vec<Rc<Result<Program, String>>> {
+    pub(crate) fn programs_around(&mut self, path: &Path) -> Vec<Rc<Result<Program, String>>> {
         let mut files = Vec::new();
         match project_root(parent_dir(path)) {
-            Some(root) => collect_files(&root, &mut files),
+            Some(root) => collect_files(&canonical(&root), &mut files),
             None => files.push(path.to_path_buf()),
         }
         let mut entries: Vec<PathBuf> = files.iter().map(|file| self.entry_of(file)).collect();
@@ -199,10 +215,15 @@ impl Workspace {
         entries.iter().map(|entry| self.program(entry)).collect()
     }
 
-    /// Every use of the definition named at `def`, its own name included.
-    pub(crate) fn references(&mut self, def: &FileRange) -> Vec<Reference> {
+    /// Every use of the definition named at `def`, its own name included, as
+    /// the file `from` asks: what its project doesn't declare is looked for in
+    /// the project, not in the library that has it.
+    pub(crate) fn references(&mut self, def: &FileRange, from: &Path) -> Vec<Reference> {
         let mut found: BTreeMap<FileRange, Reference> = BTreeMap::new();
-        for program in self.programs_around(&def.path) {
+        // A file outside of every project is one by itself.
+        let project = project_root(parent_dir(from)).map_or_else(|| from.to_path_buf(), |root| canonical(&root));
+        let project = Some(project).filter(|root| !def.path.starts_with(root));
+        for program in self.programs_around(if project.is_some() { from } else { &def.path }) {
             let Ok(program) = program.as_ref() else { continue };
             let Some(id) = program.def_named_at(def) else { continue };
             let index = &program.analysis.index;
@@ -215,6 +236,9 @@ impl Workspace {
                     (false, false) => Shorthand::No,
                 };
                 let range = program.range(used.place);
+                if range != *def && project.as_ref().is_some_and(|root| !range.path.starts_with(root)) {
+                    continue;
+                }
                 found.entry(range.clone()).or_insert(Reference { range, kind: used.kind, shorthand });
             }
         }
@@ -239,7 +263,7 @@ impl Workspace {
         if !is_ours {
             return Err("it is defined outside of this project".to_string());
         }
-        let references = self.references(def);
+        let references = self.references(def, &def.path);
         let old_name = super::read_open(&self.open, &def.path)
             .and_then(|text| text.get(def.start..def.end).map(str::to_string))
             .unwrap_or_default();
@@ -321,7 +345,7 @@ impl Workspace {
             return Err(format!("the name `{new_name}` would break the program: {error}"));
         }
         let written: HashSet<FileRange> = after
-            .references(&renamed)
+            .references(&renamed, &renamed.path)
             .into_iter()
             .filter(|found| {
                 let text = after.open.get(&found.range.path);

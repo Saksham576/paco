@@ -159,7 +159,8 @@ compiler/
 │       ├── test.rs            # `paco test`
 │       ├── fmt.rs             # `paco fmt`
 │       ├── analysis.rs        # a program as an editor asks about it (§18.2)
-│       └── lsp.rs             # `paco lsp`
+│       ├── lsp.rs             # `paco lsp`
+│       └── query.rs           # `paco query` and `paco rename`
 ├── paco-span/                 # SourceMap, Span, FileId; shared by every crate
 ├── paco-diag/                 # Diagnostic, Severity, Reporter; ariadne adapter
 ├── paco-syntax/               # tokens + AST + parser (kept together; §5–§7)
@@ -1055,10 +1056,26 @@ program's.
 | `fmt` | `format`: `file`, `changed`, and `formatted` without `--write` | |
 | `explain` | `explain`: `code`, `message_template`, `severity`, `explanation`, `cause`, `fix`, `spec_ref`, `status` | |
 | `guide` | `guide`: `topic`, `text`, and for the overview `topics`, each with `name` and `summary` | |
+| `query` | `query`: `query`, the name of the question, and its answer (below) | `errors` |
+| `rename` | `rename`: `edits`, each with `file`, `start`, `end` and `replacement`, and `files`, how many | `errors` |
 | `shapes` | `shape`: `file`, `line`, `name`, `ty`, `names` | |
 | `get`, `mod tidy` | `dependency`: `module`, `version`, `action` | |
 | `fix` | `fixed`: `file` | |
 | `new`, `clean`, `mod init` | none | |
+
+`paco query` and `paco rename` print this without the flag too. A location has the
+`file`, `line`, `column`, `end_line`, `end_column`, `start` and `end` of a diagnostic.
+
+| Question | Fields of the answer |
+|---|---|
+| `type` | `expr` (location), `ty` |
+| `def` | `kind`, `path`, `location` |
+| `refs` | `def`, and `refs`, each with `location`, `in_test` and `kind`: `call`, `read`, `write`, `type` or `pattern` |
+| `sig` | `path`, `generics` (`name`, `bounds`), `params` (`name`, `ty`, `mode`), `returns`, `pub`, `doc` |
+| `doc` | `path`, `signature`, `doc`, `examples` |
+| `outline` | `module`, and `items`, each with `kind`, `name`, `pub`, `location`, `signature` and `children` |
+
+A parameter's `mode` is `copy`, `move`, `borrow` or `borrow_mut`.
 
 A test's `status` is `pass`, `fail` or `bench`. A dependency's `action` is
 `fetched` or `unchanged` for `get`; for `mod tidy`, `added` is one the code uses
@@ -1153,7 +1170,8 @@ modular set of phase crates, is straightforward.
 
 ### 18.2 Analysis for editors
 
-`analysis::analyze` runs the passes of `paco check` for `paco lsp`, on the same loader,
+`analysis::analyze` runs the passes of `paco check` for `paco lsp`, `paco query` and
+`paco rename`, on the same loader,
 with three differences: the text of an open document wins over the file on disk, a
 statement or an import with an error is left out instead of ending the analysis, and
 the passes after an error still run, in silence, for what they find out about the rest.

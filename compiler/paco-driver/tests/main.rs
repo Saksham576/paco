@@ -49,6 +49,7 @@ mod numerics;
 mod operator_overloading;
 mod paco_test_command;
 mod prelude_errors;
+mod query;
 mod reduced_floats;
 mod run_cache;
 mod run_command;
