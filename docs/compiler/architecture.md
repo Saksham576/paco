@@ -1168,6 +1168,14 @@ A rename is checked, not predicted: the project is analysed again with the edits
 memory, and the rename is refused when there are more errors than before or when the
 renamed definition isn't used in exactly the edited places.
 
+Completion works on text that isn't a program yet, and the parser of `paco check` never
+sees it. `cursor` reads the tokens around the cursor, decides what may be written there,
+and makes a copy of the text that parses: the name `__cursor__` for the word being
+written, and the brackets and the `;` that its line lacks. `analyze_near` analyses that
+copy with the bodies of the other functions emptied, so an answer costs one function and
+not the program. The checker records what `value.__cursor__` could name from the tables
+it checks a call with, and `complete` finds the rest in the `Index`.
+
 ---
 
 ## 19. Testing infrastructure (`paco-test-harness`)

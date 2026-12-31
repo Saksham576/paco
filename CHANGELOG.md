@@ -15,6 +15,10 @@ prints it.
   rename across the project, document symbols, formatting and quick fixes. The VS Code
   extension is in `editors/vscode`
   ([#438](https://github.com/pacolang/paco/issues/438)).
+- `paco lsp` completes code while it is being written: the fields and methods of a value,
+  the items of a module or type, what is in scope, the variants a `match` still lacks,
+  the missing fields of a struct, and modules with the `use` they need
+  ([#639](https://github.com/pacolang/paco/issues/639)).
 
 ### Fixed
 

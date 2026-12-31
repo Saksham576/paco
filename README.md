@@ -156,7 +156,7 @@ Add `compiler/target/release` to `PATH` and keep `paco` and `paco-compile` toget
 
 ### Editors and coding agents
 
-`paco lsp` is a language server: any editor that speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) can start it to show errors while you type, types and documentation on hover, definitions, references and formatting, and to rename a name in the whole project. The [VS Code extension](editors/vscode) does it for you.
+`paco lsp` is a language server: any editor that speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) can start it to complete code, show errors while you type, types and documentation on hover, definitions, references and formatting, and to rename a name in the whole project. The [VS Code extension](editors/vscode) does it for you.
 
 An editor or agent can use the [diagnostic code](docs/diagnostics/README.md) and source location to find a problem even when the wording changes. Use `paco check main.paco --json` for [JSON Lines](AGENTS.md#diagnostic-contract).
 
