@@ -10,6 +10,9 @@ prints it.
 
 ### Fixed
 
+- A `&mut` that an `if`, a `match` or a block gives as an argument or a receiver stays
+  borrowed while the result of the call is used. Safe code could read freed memory
+  ([#653](https://github.com/pacolang/paco/issues/653)).
 - `paco build script` and `paco clean script`, with a source file that has no
   extension, refuse to run. They wrote the executable over the source and deleted it
   ([#616](https://github.com/pacolang/paco/issues/616)).
