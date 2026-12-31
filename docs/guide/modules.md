@@ -126,6 +126,28 @@ ffi = ["example.com/team/json"]
 
 That lets the dependency run native code. If you are an agent, ask before adding it.
 
+### Official libraries
+
+| Address | Has |
+|---|---|
+| `github.com/pacolang/http` | HTTP server, router and client, with HTTPS |
+| `github.com/pacolang/json` | reads and writes JSON |
+| `github.com/pacolang/toml` | reads and writes TOML |
+| `github.com/pacolang/cli` | options, arguments, subcommands and `--help` of a command-line program |
+| `github.com/pacolang/tensor` | tensors, their operations and derivatives |
+| `github.com/pacolang/math` | matrices and data frames, built on `tensor` |
+| `github.com/pacolang/blas` | the system's BLAS, for `tensor`; it needs a line in `ffi` |
+
+All of them have the tag `v0.1.0-rc.1`. Later tags are on the releases page of each
+repository, and its `README.md` shows how to use it.
+
+```toml
+[dependencies]
+"github.com/pacolang/json" = "v0.1.0-rc.1"
+```
+
+### Renaming and retiring an item
+
 To rename or retire a `pub` item without breaking who uses it, keep it and mark it:
 
 ```paco

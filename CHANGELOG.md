@@ -15,6 +15,12 @@ prints it.
   highest compatible one is used, and incompatible ones are an error. `paco mod tidy`
   reports a dependency that only another one needs as redundant, and `paco fix` no
   longer adds those ([#635](https://github.com/pacolang/paco/issues/635)).
+### Added
+
+- `net::NetError` has `display()`, as `io::IoError` does
+  ([#632](https://github.com/pacolang/paco/issues/632)).
+- `paco guide modules` lists the official libraries, with their addresses
+  ([#633](https://github.com/pacolang/paco/issues/633)).
 
 ### Fixed
 
