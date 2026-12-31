@@ -18,6 +18,7 @@ mod floats;
 mod layout_queries;
 mod lints;
 mod named;
+pub mod offered;
 mod repr;
 mod scopes;
 mod task_safe;
@@ -305,10 +306,17 @@ pub struct TypedModule<'a> {
     dyn_traits: HashMap<String, TraitId>,
     task_types: TaskTypes,
     generic_calls: Vec<GenericCall>,
+    offered: Vec<offered::Offered>,
     _module: PhantomData<&'a Module>,
 }
 
 impl<'a> TypedModule<'a> {
+    /// What may be written in the place of [`offered::CURSOR`] after a value
+    /// or a type.
+    pub fn offered(&self) -> &[offered::Offered] {
+        &self.offered
+    }
+
     pub fn type_of(&self, expr: &Expr) -> Option<&Type> {
         self.types.get(&(expr as *const Expr))
     }
@@ -656,6 +664,7 @@ pub fn infer_module_partially<'a>(
         locals: program.locals,
         task_types: program.task_types,
         generic_calls,
+        offered: program.offered.into_inner(),
         _module: PhantomData,
     }
 }
@@ -1120,6 +1129,8 @@ struct Program {
     union_writes: RefCell<HashSet<*const Expr>>,
     captures: RefCell<HashMap<*const Expr, Captures>>,
     scope_roles: RefCell<HashMap<*const Expr, ScopeRole>>,
+    /// What may be written where an editor's cursor is.
+    offered: RefCell<Vec<offered::Offered>>,
     /// The functions the module being checked declares.
     own_functions: HashSet<String>,
     /// Receivers whose method borrows the place itself, and whether by `&mut`.
@@ -7838,6 +7849,11 @@ fn open_receiver<'a>(
     context: &FunctionContext<'_>,
     reporter: &mut Reporter,
 ) -> Result<(Type, &'a str), Type> {
+    if method == offered::CURSOR {
+        let inner = cells::field_base(receiver, program.see_through_all(receiver, ty.clone()), program);
+        program.offer(offered::of_value(&ty, &inner, program, context));
+        return Err(Type::Error);
+    }
     if method != ast::FOR_ITER_METHOD {
         let boxes = program.peel_while(&ty, &mut |ty| {
             program.has_member(ty, method) || !program.inherited(ty, method, true, context, &mut Vec::new).is_empty()
@@ -8955,6 +8971,11 @@ fn infer_associated_call(
     {
         return constant;
     }
+    if function == offered::CURSOR {
+        let ty = program.ty_from_ast_omitted(ty, &context.generics, true, &mut Reporter::new());
+        program.offer(offered::of_type(&ty, program));
+        return Type::Error;
+    }
     if let Some(result) = infer_module_function_call(call, ty, function, args, span, program, context, reporter) {
         return result;
     }
@@ -9380,8 +9401,12 @@ fn infer_field(
     context: &mut FunctionContext<'_>,
     reporter: &mut Reporter,
 ) -> Type {
-    let base_ty = infer_expr(base, program, context, reporter);
-    let base_ty = cells::field_base(base, program.see_through_all(base, base_ty), program);
+    let written_ty = infer_expr(base, program, context, reporter);
+    let base_ty = cells::field_base(base, program.see_through_all(base, written_ty.clone()), program);
+    if field == offered::CURSOR {
+        program.offer(offered::of_value(&written_ty, &base_ty, program, context));
+        return Type::Error;
+    }
     let Some(fields) = instantiated_struct_fields(&base_ty, program, reporter) else {
         reporter.push(Diagnostic::error("PACO-E0311", span, format!("unknown field `{field}`")));
         return Type::Error;
