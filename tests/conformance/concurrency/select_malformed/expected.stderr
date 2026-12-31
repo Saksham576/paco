@@ -1,0 +1,9 @@
+error[PACO-E0327] input.paco:15:5: select must have at least one arm
+error[PACO-E0327] input.paco:18:9: a select has at most one `timeout` arm
+  note at input.paco:17:9: the first one is here
+error[PACO-E0327] input.paco:21:9: a select with a `default` arm never waits, so it can't have a `timeout` arm
+error[PACO-E0303] input.paco:26:17: `timeout` takes a `time::Duration`, found i64
+error[PACO-E0327] input.paco:29:13: a select arm waits for `rx.recv()`, `tx.send(value)` or `timeout(duration)`
+error[PACO-E0327] input.paco:32:13: a select arm waits on a channel's `Receiver`, found Queue
+error[PACO-E0304] input.paco:36:20: select arms have incompatible types: i64 and string
+

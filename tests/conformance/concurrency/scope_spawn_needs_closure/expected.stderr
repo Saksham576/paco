@@ -1,0 +1,3 @@
+error[PACO-E0505] input.paco:5:9: a `fn` value cannot cross into another task: it may borrow what it captured
+  note: write the closure in the call, where the compiler sees what it borrows, or declare the value `move fn(..)`
+

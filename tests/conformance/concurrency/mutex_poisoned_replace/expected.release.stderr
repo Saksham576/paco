@@ -1,0 +1,3 @@
+panic at input.paco:6:9: boom
+panic at input.paco:6:9: boom
+panic at input.paco:16:11: `RwLock` is poisoned: a task panicked while updating it

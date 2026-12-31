@@ -8,12 +8,9 @@ catches the lexical case those miss: a library's public item name leaking into
 a compiler diagnostic string or comment, which would tie the compiler to that
 name without the compiler actually depending on the type.
 
-The name list is generated from the public top-level items (`pub struct`,
-`pub enum`, `pub trait`, `pub fn`) of every stdlib module `docs/ecosystem.md`
-marks "marked for extraction" — the modules that are about to become official
-libraries, and so the only ones with names a library will actually export.
-Once a real library repository exists, its own pinned checkout replaces this
-local source as the generator; nothing else here changes.
+LIBRARY_ITEMS lists the public top-level items (`pub struct`, `pub enum`,
+`pub trait`, `pub fn`) of the libraries that came out of `stdlib`, the ones the
+compiler once shipped. A new public item of theirs goes here too.
 
 Deliberately dumb and syntactic, like check_docs_consistency.py: line-based
 `//` and `/* */` comment stripping, then a whole-word grep. False positives are
@@ -29,22 +26,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ECOSYSTEM = ROOT / "docs" / "ecosystem.md"
 ALLOWLIST = ROOT / "scripts" / "compiler_names_allowlist.txt"
 
-EXTRACTED_MODULE_RE = re.compile(r"^\|\s*`([a-z_]+)`\s*\|.*marked for extraction", re.MULTILINE | re.IGNORECASE)
-PUBLIC_ITEM_RE = re.compile(r"^pub (?:struct|enum|trait|fn) ([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+LIBRARY_ITEMS = {
+    "github.com/pacolang/tensor": [
+        "Tensor", "ShapeError", "dims0", "dims1", "dims2", "dims3",
+        "dyn_count", "full_shape", "copy_dims", "element_count", "check_shape",
+    ],
+    "github.com/pacolang/math": ["Matrix", "DataFrame", "Schema"],
+    "github.com/pacolang/blas": ["dgemm", "matmul"],
+}
 SOURCE_DIRS = ["compiler/*/src", "runtime/*/src"]
-
-
-def extracted_names() -> set[str]:
-    text = ECOSYSTEM.read_text(encoding="utf-8")
-    names = set()
-    for module in EXTRACTED_MODULE_RE.findall(text):
-        path = ROOT / "stdlib" / f"{module}.paco"
-        if path.is_file():
-            names.update(PUBLIC_ITEM_RE.findall(path.read_text(encoding="utf-8")))
-    return names
 
 
 def strip_comments(text: str) -> str:
@@ -70,10 +62,7 @@ def load_allowlist() -> set[str]:
 
 
 def main() -> int:
-    names = extracted_names()
-    if not names:
-        print("check_compiler_names: no names generated (no module marked for extraction?)", file=sys.stderr)
-        return 1
+    names = {name for items in LIBRARY_ITEMS.values() for name in items}
     pattern = re.compile(r"\b(" + "|".join(re.escape(name) for name in sorted(names)) + r")\b")
     allowed = load_allowlist()
 

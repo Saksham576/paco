@@ -1,0 +1,17 @@
+fn two_words() -> Vec<string> {
+    let mut words = Vec::new();
+    words.push("one");
+    words.push("two");
+    words
+}
+
+fn main() {
+    let mut words = two_words();
+    let first = scope(|s| s.spawn(|| words.get(0)).join());
+    match first {
+        Ok(Some(word)) => print(word),
+        _ => print("none"),
+    }
+    words.push("three");
+    print(words.len());
+}

@@ -25,7 +25,7 @@ fn main() {
         j = j + 1;
     }
     print(acc.as_bytes().len());
-    match acc.get(0, 6) {
+    match acc.get(0..6) {
         Some(head) => print(head),
         None => print("none"),
     }

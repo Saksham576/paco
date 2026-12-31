@@ -1,0 +1,18 @@
+trait Scale { fn scale(&self, by: i64) -> i64; }
+struct P { n: i64, fn add(&self, more: i64, times: i64) -> i64 { self.n + more * times }, fn make(n: i64) -> P { P { n } } }
+methods P: Scale { fn scale(&self, by: i64) -> i64 { self.n * by } }
+fn sub(a: i64, b: i64) -> i64 { a - b }
+fn all<T: Scale>(x: &T) -> i64 { x.scale(by: 3) }
+fn main() {
+    print(sub(a: 5, b: sub(a: 3, b: 2)));
+    print(sub(5, b: 1));
+    let p = P::make(n: 2);
+    print(p.add(more: 1, times: 3));
+    print(all(x: &p));
+    let d: &dyn Scale = &p;
+    print(d.scale(by: 4));
+    print(Scale::scale(&p, by: 5));
+    let (tx, rx) = channel<i64>(capacity: 8);
+    tx.send(1);
+    print(rx.recv());
+}

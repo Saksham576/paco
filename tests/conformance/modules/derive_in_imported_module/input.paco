@@ -1,0 +1,24 @@
+use labels;
+use q;
+use shapes;
+
+#[derive(Display, Clone, Eq)]
+struct Holder { point: q::Point }
+
+fn main() {
+    let p = q::Point { y: 1 };
+    print(p);
+    print(p.clone() == q::Point { y: 1 });
+    print(p == q::Point { y: 2 });
+    print(q::show(&p));
+    print(shapes::Point { z: 3 });
+    let node = q::Node::Square(shapes::Square { side: 4 });
+    print(node);
+    print(node.clone() == node);
+    print(q::Pair { a: "a", b: p.clone() });
+    let mut all = Vec::new();
+    all.push(p);
+    print(all.clone()[0]);
+    print(Holder { point: q::Point { y: 9 } });
+    print(labels::Wrap { name: labels::Name { text: "!" } }.label());
+}

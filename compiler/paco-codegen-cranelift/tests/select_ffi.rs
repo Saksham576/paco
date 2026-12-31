@@ -1,6 +1,5 @@
-//! Confirms `paco-codegen-cranelift` compiles `select` (task 5's
-//! readiness-check lowering) into working calls against the real
-//! `paco-runtime-ffi` functions — JIT-linked directly, matching
+//! Confirms `paco-codegen-cranelift` compiles `select` into a working
+//! `paco_rt_select` call — JIT-linked directly, matching
 //! `channel_ffi.rs`/`spawn_ffi.rs`'s pattern.
 
 use std::mem;
@@ -37,16 +36,15 @@ fn jit_module() -> JITModule {
     builder.symbol("paco_rt_sender_close", paco_runtime_ffi::paco_rt_sender_close as *const u8);
     builder.symbol("paco_rt_receiver_close", paco_runtime_ffi::paco_rt_receiver_close as *const u8);
     builder.symbol("paco_rt_join", paco_runtime_ffi::paco_rt_join as *const u8);
+    builder.symbol("paco_rt_start_task", paco_runtime_ffi::paco_rt_start_task as *const u8);
     builder.symbol("paco_rt_sender_retain", paco_runtime_ffi::paco_rt_sender_retain as *const u8);
     builder.symbol("paco_rt_sender_release", paco_runtime_ffi::paco_rt_sender_release as *const u8);
     builder.symbol("paco_rt_receiver_retain", paco_runtime_ffi::paco_rt_receiver_retain as *const u8);
     builder.symbol("paco_rt_receiver_release", paco_runtime_ffi::paco_rt_receiver_release as *const u8);
     builder.symbol("paco_rt_join_handle_retain", paco_runtime_ffi::paco_rt_join_handle_retain as *const u8);
     builder.symbol("paco_rt_join_handle_release", paco_runtime_ffi::paco_rt_join_handle_release as *const u8);
-    builder.symbol("paco_rt_generator_retain", paco_runtime_ffi::paco_rt_generator_retain as *const u8);
-    builder.symbol("paco_rt_generator_release", paco_runtime_ffi::paco_rt_generator_release as *const u8);
     builder.symbol("paco_rt_spawn", paco_runtime_ffi::paco_rt_spawn as *const u8);
-    builder.symbol("paco_rt_receiver_is_ready", paco_runtime_ffi::paco_rt_receiver_is_ready as *const u8);
+    builder.symbol("paco_rt_select", paco_runtime_ffi::paco_rt_select as *const u8);
     JITModule::new(builder)
 }
 
@@ -102,13 +100,13 @@ fn compile_and_run_main(source: &str) -> i64 {
 fn select_picks_the_ready_arm_over_default() {
     let output = compile_and_run_main(
         r#"
-        enum Result { Ok(i64), Err(SendError) }
+        enum Result<T, E> { Ok(T), Err(E) }
 
         fn main() -> i64 {
             let (tx, rx) = channel<i64>(capacity: 1);
             let sent = tx.send(7);
             select {
-                v = rx.recv() => v,
+                v = rx.recv() => match v { Ok(value) => value, Err(_) => -1 },
                 default => 0,
             }
         }
@@ -121,14 +119,39 @@ fn select_picks_the_ready_arm_over_default() {
 fn select_runs_default_when_nothing_is_ready() {
     let output = compile_and_run_main(
         r#"
+        enum Result<T, E> { Ok(T), Err(E) }
+
         fn main() -> i64 {
             let (tx, rx) = channel<i64>(capacity: 1);
             select {
-                v = rx.recv() => v,
+                v = rx.recv() => match v { Ok(value) => value, Err(_) => -1 },
                 default => 99,
             }
         }
         "#,
     );
     assert_eq!(output, 99);
+}
+
+#[test]
+fn select_without_default_waits_and_sends() {
+    let output = compile_and_run_main(
+        r#"
+        enum Result<T, E> { Ok(T), Err(E) }
+
+        fn main() -> i64 {
+            let (full_tx, full_rx) = channel<i64>(capacity: 1);
+            let (tx, rx) = channel<i64>(capacity: 1);
+            let sent = full_tx.send(1);
+            select {
+                r = full_tx.send(2) => {},
+                r = tx.send(41) => {},
+            }
+            select {
+                v = rx.recv() => match v { Ok(value) => value + 1, Err(_) => -1 },
+            }
+        }
+        "#,
+    );
+    assert_eq!(output, 42);
 }

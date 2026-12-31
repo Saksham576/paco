@@ -1,0 +1,54 @@
+module main;
+
+trait Swap {
+    fn swapped(&self) -> u32;
+}
+
+methods u32: Swap {
+    fn swapped(&self) -> u32 { self.wrapping_add(1) }
+}
+
+struct Inner { flags: u8, count: u32 }
+
+#[repr(packed)]
+struct Header {
+    tag: u8,
+    len: u32,
+    items: Vec<i64>,
+    name: Option<string>,
+    inner: Inner,
+
+    fn len_of(&self) -> u32 { self.len }
+
+    fn borrow_len(&self) -> &u32 { &self.len }
+}
+
+fn read(x: &u32) -> u32 { x.wrapping_add(0) }
+
+fn bump(x: &mut u32) { *x = 5; }
+
+fn main() {
+    let mut h = Header { tag: 1, len: 4, items: Vec::new(), name: None, inner: Inner { flags: 0, count: 2 } };
+    print(read(&h.len));
+    bump(&mut h.len);
+    print(h.len.swapped());
+    print(h.items.len());
+    print(read(&h.inner.count));
+    for x in &h.items {
+        print(x);
+    }
+    match &h.name {
+        Some(name) => print(name),
+        None => {}
+    }
+
+    // Allowed: by value, an alignment of 1, the struct itself, a copy.
+    let len = h.len;
+    print(len.swapped());
+    h.len = 9;
+    let tag = &h.tag;
+    print(tag.wrapping_add(1));
+    let flags = &h.inner.flags;
+    print(flags.wrapping_add(1));
+    print(h.len_of());
+}

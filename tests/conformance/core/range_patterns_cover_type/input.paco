@@ -1,0 +1,71 @@
+fn classify(v: u8) -> string {
+    match v {
+        0..=127 => "lo",
+        128..=255 => "hi",
+    }
+}
+
+fn all(v: u8) -> i64 {
+    match v {
+        0..=127 | 128..=255 => 1,
+    }
+}
+
+fn sign(v: i8) -> i64 {
+    match v {
+        -128..=-1 => -1,
+        0 => 0,
+        1..=127 => 1,
+    }
+}
+
+fn pair(v: (u8, bool)) -> i64 {
+    match v {
+        (0..=99, true) => 1,
+        (100..=255, _) => 2,
+        (n@0..=99, false) => 3,
+    }
+}
+
+fn opt(v: Option<u16>) -> i64 {
+    match v {
+        Some(0..=9) => 1,
+        Some(10..=65535) => 2,
+        None => 3,
+    }
+}
+
+fn letter(c: char) -> i64 {
+    match &c {
+        '\0'..='z' => 1,
+        '{'..='\u{10FFFF}' => 2,
+    }
+}
+
+fn wide(v: u64) -> i64 {
+    match v {
+        0 => 0,
+        1..=18446744073709551615 => 1,
+    }
+}
+
+fn main() {
+    print(classify(5));
+    print(classify(200));
+    print(all(9));
+    print(sign(-128));
+    print(sign(0));
+    print(sign(127));
+    print(pair((5, true)));
+    print(pair((5, false)));
+    print(pair((100, false)));
+    print(opt(Some(10)));
+    print(opt(None));
+    print(letter('a'));
+    print(letter('é'));
+    print(wide(18446744073709551615));
+    let b: u8 = 7;
+    let n@0..=255 = b;
+    let 0..=255 = b;
+    print(n);
+}

@@ -16,7 +16,8 @@ pub const BOX: &str = "Box";
 /// The owning pointers a `dyn Trait` can stand behind.
 pub(crate) const DYN_OWNERS: &[&str] = &[BOX, "Rc", "Arc"];
 
-/// How an expression becomes a trait object where one is expected.
+/// How an expression becomes a trait object, or a view of an array, where
+/// one is expected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoercionKind {
     /// `&T` to `&dyn Trait`: the vtable joins the address.
@@ -25,12 +26,14 @@ pub enum CoercionKind {
     Owned,
     /// `&Box<dyn Trait>` to `&dyn Trait`: both words are already there.
     View,
+    /// `&[T; N]` to `&[]T`: the length joins the address.
+    Array,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Coercion {
     pub kind: CoercionKind,
-    /// The trait, by the name `dyn` was written with.
+    /// The trait, by the name `dyn` was written with; empty for an `Array`.
     pub trait_name: String,
     /// The type the expression has once coerced.
     pub target: Type,

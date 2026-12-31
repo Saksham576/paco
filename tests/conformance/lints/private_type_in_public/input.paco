@@ -1,0 +1,27 @@
+struct Secret {}
+
+enum Mode { On, Off }
+
+pub struct Safe {
+    pub mode: Mode,
+    secret: Secret,
+
+    pub fn open(&self, with: &Secret) {}
+    fn inner(&self) -> Secret { Secret {} }
+}
+
+pub fn leak() -> Secret { Secret {} }
+
+pub fn deep(all: Vec<Option<Secret>>) {}
+
+fn local() -> Secret { Secret {} }
+
+methods Secret {
+    pub fn itself(&self) -> Secret { Secret {} }
+}
+
+methods i64 {
+    pub fn mode(&self) -> Mode { Mode::On }
+}
+
+fn main() {}

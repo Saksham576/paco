@@ -1,0 +1,45 @@
+fn produce(tx: Sender<i64>, count: i64) {
+    for value in 1..=count {
+        let _ = tx.send(value);
+    }
+    tx.close();
+}
+
+/// Adds up both channels until each has closed.
+fn sum(left: Receiver<i64>, right: Receiver<i64>, total: Sender<i64>) {
+    let mut sum = 0;
+    let mut left_open = true;
+    let mut right_open = true;
+    while left_open && right_open {
+        select {
+            v = left.recv() => match v {
+                Ok(value) => sum = sum + value,
+                Err(_) => left_open = false,
+            },
+            v = right.recv() => match v {
+                Ok(value) => sum = sum + value,
+                Err(_) => right_open = false,
+            },
+        }
+    }
+    for value in left {
+        sum = sum + value;
+    }
+    for value in right {
+        sum = sum + value;
+    }
+    let _ = total.send(sum);
+}
+
+fn main() {
+    let (ltx, lrx) = channel<i64>(capacity: 1);
+    let (rtx, rrx) = channel<i64>(capacity: 3);
+    let (total, result) = channel<i64>(capacity: 1);
+    let adding = spawn sum(lrx, rrx, total);
+    let left = spawn produce(ltx, 1000);
+    let right = spawn produce(rtx, 2000);
+    let _ = left.join();
+    let _ = right.join();
+    let _ = adding.join();
+    print(result.recv().unwrap_or(0));
+}

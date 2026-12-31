@@ -1,5 +1,5 @@
 use clap::Parser;
-use paco_driver::{Cli, Commands, RUN_HAS_NO_JSON, exec_program, run, run_json, usage_error};
+use paco_driver::{Cli, Commands, RUN_HAS_NO_JSON, deny_warnings, exec_program, run, run_json, usage_error};
 
 fn main() {
     // A panic here is a compiler bug, never the user's program (that runs as its own process).
@@ -20,12 +20,13 @@ fn main() {
         }
         error.exit()
     });
-    if let Commands::Run { file, args } = &cli.command {
+    if let Commands::Run { file, args, .. } = &cli.command {
         if cli.json {
             eprintln!("{RUN_HAS_NO_JSON}");
             std::process::exit(2);
         }
         let file = file.clone().unwrap_or_else(|| "main.paco".into());
+        deny_warnings(cli.command.denies_warnings());
         std::process::exit(exec_program(&file, args));
     }
     if cli.json {

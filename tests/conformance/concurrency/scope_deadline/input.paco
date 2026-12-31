@@ -1,0 +1,29 @@
+use stdlib::task;
+use stdlib::time;
+
+fn main() {
+    let start = time::Instant::now();
+    let (started, starts) = channel<bool>(capacity: 2);
+    scope(|s| {
+        let sleeper = s.spawn(|| {
+            let _ = started.send(true);
+            time::sleep(time::Duration::seconds(60 as u64))
+        });
+        let poller = s.spawn(|| {
+            let _ = started.send(true);
+            while !task::cancelled() {
+            }
+            task::cancelled()
+        });
+        let _ = starts.recv();
+        let _ = starts.recv();
+        // Only now, so that a slow machine can't cancel a task that never ran.
+        s.deadline(time::Duration::millis(20 as u64));
+        match sleeper.join() {
+            Ok(_) => print("slept"),
+            Err(p) => print(p.is_cancelled()),
+        }
+        print(poller.join().unwrap_or(false));
+    });
+    print(start.elapsed().as_millis() < 30000 as u64);
+}

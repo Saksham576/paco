@@ -1,0 +1,52 @@
+module main;
+
+#[repr(align(3))]
+struct NotPowerOfTwo { a: i32 }
+
+#[repr(align(8192))]
+struct TooLarge { a: i32 }
+
+#[repr(align)]
+struct NoValue { a: i32 }
+
+#[repr(align(N))]
+struct NotLiteral { a: i32 }
+
+#[repr(packed, align(8))]
+struct Both { a: i32 }
+
+#[repr(align(8), align(16))]
+struct Twice { a: i32 }
+
+#[repr(packed)]
+enum PackedEnum { A, B }
+
+#[repr(aligned(8))]
+struct Unknown { a: i32 }
+
+#[repr(align(16))]
+struct Aligned { a: i32 }
+
+struct Holder { inner: Aligned }
+
+#[repr(packed)]
+struct Direct { a: Aligned }
+
+#[repr(packed)]
+struct Nested { a: u8, holder: Holder }
+
+#[repr(packed)]
+struct Dropped {
+    a: i32,
+
+    fn drop(&mut self) {}
+}
+
+#[repr(C, align(8))]
+enum Level { Low, High }
+
+extern "C" {
+    fn set_level(level: Level);
+}
+
+fn main() {}

@@ -45,6 +45,9 @@ fn read_stdin(buf: &mut [u8]) -> std::io::Result<usize> {
         // A failed wait (the descriptor already registered by another
         // reader) just reads.
         let _ = crate::runtime().wait_fd(stdin.as_fd(), paco_runtime::Interest::Readable);
+        if paco_runtime::unwinding() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
     }
     loop {
         match stdin.lock().read(buf) {
@@ -54,14 +57,22 @@ fn read_stdin(buf: &mut [u8]) -> std::io::Result<usize> {
     }
 }
 
+/// Leaves what a failed read had taken in to the next one, such as another
+/// task's when this one was cancelled.
+fn give_back(taken: &[u8], error: std::io::Error) -> std::io::Result<Vec<u8>> {
+    pending().splice(0..0, taken.iter().copied());
+    Err(error)
+}
+
 /// The rest of stdin.
 fn read_all() -> std::io::Result<Vec<u8>> {
     let mut all = std::mem::take(&mut *pending());
     let mut chunk = vec![0; CHUNK];
     loop {
-        match read_stdin(&mut chunk)? {
-            0 => return Ok(all),
-            read => all.extend_from_slice(&chunk[..read]),
+        match read_stdin(&mut chunk) {
+            Ok(0) => return Ok(all),
+            Ok(read) => all.extend_from_slice(&chunk[..read]),
+            Err(error) => return give_back(&all, error),
         }
     }
 }
@@ -78,7 +89,10 @@ fn read_line() -> std::io::Result<Vec<u8>> {
     };
     let mut chunk = vec![0; CHUNK];
     loop {
-        let read = read_stdin(&mut chunk)?;
+        let read = match read_stdin(&mut chunk) {
+            Ok(read) => read,
+            Err(error) => return give_back(&line, error),
+        };
         if read == 0 {
             return Ok(line);
         }

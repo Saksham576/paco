@@ -1,0 +1,16 @@
+struct Pair {
+    a: i64,
+}
+
+#[allow(unhandled_result)]
+fn nothing() {}
+
+#[allow(needless_unsafe, unhandled_result)]
+methods Pair {
+    fn read(&self) -> i64 { unsafe { self.a } }
+}
+
+#[allow(needless_unsafe, unused_allow)]
+fn kept() {}
+
+fn main() {}

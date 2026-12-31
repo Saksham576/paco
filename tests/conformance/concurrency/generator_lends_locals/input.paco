@@ -1,0 +1,86 @@
+module main;
+
+// A generator may lend its own locals: they stay where they are until it goes
+// on, even when the `yield` is the last place the body names them.
+
+use stdlib::string;
+
+struct Loud {
+    name: string,
+
+    fn drop(&mut self) {
+        print("drop " + self.name);
+    }
+}
+
+iter fn names() -> &string {
+    let s = "a" + "b";
+    yield &s;
+    let t = "c" + "d";
+    yield &t;
+}
+
+iter fn drain_view(v: &mut Vec<string>) -> &string {
+    while v.len() > 0 {
+        yield &v[0];
+        let _ = v.remove(0);
+    }
+}
+
+iter fn scoped() -> &string {
+    {
+        let first = Loud { name: "first" + "" };
+        yield &first.name;
+    }
+    let second = Loud { name: "second" + "" };
+    yield &second.name;
+    print("end of body");
+}
+
+iter fn peek<T>(x: T) -> &T {
+    yield &x;
+}
+
+iter fn bump(v: &mut Vec<i64>) -> &mut i64 {
+    let mut i = 0;
+    while i < v.len() {
+        yield &mut v[i];
+        i += 1;
+    }
+}
+
+fn first_of(names: LendingGenerator<&string>) {
+    let mut names = names;
+    match names.next() {
+        Some(name) => print(name),
+        None => {}
+    }
+}
+
+fn main() {
+    for name in names() {
+        print(name);
+    }
+    first_of(names());
+    let mut queue: Vec<string> = Vec::new();
+    queue.push("x" + "1");
+    queue.push("y" + "2");
+    for name in drain_view(&mut queue) {
+        print(name);
+    }
+    print(queue.len());
+    for name in scoped() {
+        print(name);
+    }
+    for x in peek(7) {
+        print(*x);
+    }
+    let mut numbers: Vec<i64> = Vec::new();
+    numbers.push(1);
+    numbers.push(2);
+    numbers.push(3);
+    for n in bump(&mut numbers) {
+        *n = *n * 10;
+    }
+    print(numbers);
+}

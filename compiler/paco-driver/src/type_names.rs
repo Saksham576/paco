@@ -12,8 +12,9 @@ use std::collections::{HashMap, HashSet};
 
 use paco_resolve::Locals;
 use paco_syntax::ast::{
-    Attribute, AttributeArg, Expr, FnDecl, GenericParam, Item, Module, MutVisit, Pat, Ty, UNIQUE_NAME_MARKER,
-    walk_expr_mut, walk_fn_decl_mut, walk_item_mut, walk_pat_mut, walk_ty_mut,
+    Attribute, AttributeArg, Expr, FOR_CURSOR_PREFIX, FnDecl, GenericParam, Item, Module, MutVisit, Pat,
+    RANGE_INCLUSIVE_TYPE, RANGE_TYPE, Ty, UNIQUE_NAME_MARKER, walk_expr_mut, walk_fn_decl_mut, walk_item_mut,
+    walk_pat_mut, walk_ty_mut,
 };
 
 use super::DiscoveredFile;
@@ -22,11 +23,18 @@ use super::DiscoveredFile;
 type Renames = HashMap<String, String>;
 
 /// Makes the name of every struct and enum of the program unique, and returns
-/// each new name with the one it stands for. `stdlib::core` keeps its names,
-/// and so does the first module of the standard library to declare one, since
-/// the compiler knows some of them; then the entry module.
-pub(crate) fn make_unique(entry: &mut Module, discovered: &mut [DiscoveredFile]) -> Vec<(String, String)> {
+/// each new name with the one it stands for. The prelude keeps its names, and
+/// so does the first module of the standard library to declare one, since the
+/// compiler knows some of them; then the entry module.
+pub(crate) fn make_unique(
+    entry: &mut Module,
+    discovered: &mut [DiscoveredFile],
+    prelude: Option<&Module>,
+) -> Vec<(String, String)> {
     let mut taken: HashSet<String> = HashSet::new();
+    let of_prelude: HashSet<String> = prelude.map_or_else(HashSet::new, |prelude| {
+        declared_types(prelude).cloned().chain(paco_types::builtin_types().map(str::to_string)).collect()
+    });
     let mut order: Vec<usize> = (0..=discovered.len()).collect();
     order.sort_by_key(|&index| match index.checked_sub(1).map(|file| &discovered[file]) {
         Some(file) if file.is_std => 0,
@@ -47,8 +55,12 @@ pub(crate) fn make_unique(entry: &mut Module, discovered: &mut [DiscoveredFile])
             Some(file) if discovered[file].qualifier == "core" => continue,
             Some(file) => (&discovered[file].module, discovered[file].qualifier.as_str(), &mut file_renames[file]),
         };
+        let is_std = index.checked_sub(1).is_some_and(|file| discovered[file].is_std);
         for name in declared_types(module) {
-            if renames.contains_key(name) || !is_trait_elsewhere(name, index) && taken.insert(name.clone()) {
+            let shadows_prelude = !is_std && of_prelude.contains(name) && !restates_prelude(module, name);
+            if renames.contains_key(name)
+                || !shadows_prelude && !is_trait_elsewhere(name, index) && taken.insert(name.clone())
+            {
                 continue;
             }
             // `written_name` hides a word after the marker, and a dependency's
@@ -81,6 +93,21 @@ fn declared_types(module: &Module) -> impl Iterator<Item = &String> {
         Item::Struct(decl) => Some(&decl.name),
         Item::Enum(decl) => Some(&decl.name),
         _ => None,
+    })
+}
+
+/// Whether `module` declares the prelude's `Option` or `Result` over again, as
+/// the resolver lets it: the variants are then the prelude's, which `?`, `for`
+/// and `join` use.
+fn restates_prelude(module: &Module, name: &str) -> bool {
+    let variant = match name {
+        "Option" => "Some",
+        "Result" => "Ok",
+        _ => return false,
+    };
+    module.items.iter().any(|item| {
+        matches!(item, Item::Enum(decl)
+            if decl.name == name && decl.variants.iter().any(|own| own.name == variant))
     })
 }
 
@@ -176,6 +203,16 @@ impl Renamer {
     }
 }
 
+fn is_range_type(name: &str) -> bool {
+    name == RANGE_TYPE || name == RANGE_INCLUSIVE_TYPE
+}
+
+/// Whether `scrutinee` is the call to `next` that a `for` loop matches on.
+fn is_for_step(scrutinee: &Expr) -> bool {
+    matches!(scrutinee, Expr::MethodCall { receiver, .. }
+        if matches!(receiver.as_ref(), Expr::Ident(name, _) if name.starts_with(FOR_CURSOR_PREFIX)))
+}
+
 impl MutVisit for Renamer {
     fn visit_item_mut(&mut self, item: &mut Item) {
         let generics = match item {
@@ -203,7 +240,22 @@ impl MutVisit for Renamer {
         {
             self.name(name);
         }
-        walk_expr_mut(self, expr);
+        match expr {
+            // `a..b` and `for` are of the prelude's types, whatever a module
+            // calls its own.
+            Expr::AssociatedCall { ty: Ty::Path(path, written), args, span, .. }
+                if written == span && matches!(path.as_slice(), [name] if is_range_type(name)) =>
+            {
+                args.iter_mut().for_each(|arg| self.visit_expr_mut(arg));
+            }
+            Expr::Match { scrutinee, arms, .. } if is_for_step(scrutinee) => {
+                for arm in arms {
+                    walk_pat_mut(self, &mut arm.pattern);
+                    self.visit_expr_mut(&mut arm.body);
+                }
+            }
+            _ => walk_expr_mut(self, expr),
+        }
     }
 
     fn visit_ty_mut(&mut self, ty: &mut Ty) {

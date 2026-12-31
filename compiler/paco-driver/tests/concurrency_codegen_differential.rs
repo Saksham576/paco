@@ -155,13 +155,11 @@ fn select_ready_arm_matches_run_and_release_build() {
     assert_run_matches_release_llvm(
         "select_ready_arm",
         r#"
-        enum Result { Ok(i64), Err(SendError) }
-
         fn main() {
             let (tx, rx) = channel<i64>(capacity: 1);
             let sent = tx.send(7);
             select {
-                v = rx.recv() => print(v),
+                v = rx.recv() => print(v.unwrap_or(0)),
                 default => print(0),
             }
         }
@@ -178,7 +176,7 @@ fn select_default_arm_matches_run_and_release_build() {
         fn main() {
             let (tx, rx) = channel<i64>(capacity: 1);
             select {
-                v = rx.recv() => print(v),
+                v = rx.recv() => print(v.unwrap_or(0)),
                 default => print(99),
             }
         }

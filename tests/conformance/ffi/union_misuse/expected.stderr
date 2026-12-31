@@ -1,0 +1,13 @@
+error[PACO-E0325] input.paco:8:11: reading a field of a union requires an `unsafe` block
+error[PACO-E0325] input.paco:9:5: reading a field of a union requires an `unsafe` block
+error[PACO-E0325] input.paco:11:14: reading a field of a union requires an `unsafe` block
+error[PACO-E0311] input.paco:12:15: a literal of the union `Good` names exactly one field, found 2
+error[PACO-E0311] input.paco:13:16: a literal of the union `Good` names exactly one field, found 0
+error[PACO-E0302] input.paco:14:5: the union `Good` cannot be matched on: nothing says which field it holds
+  note: read the field that says which one was written, in an `unsafe` block, and match on that
+error[PACO-E0302] input.paco:15:9: the union `Good` cannot be matched on: nothing says which field it holds
+  note: read the field that says which one was written, in an `unsafe` block, and match on that
+error[PACO-E0334] input.paco:16:16: `Good` has no `eq` method; this operator requires one
+error[PACO-E0314] input.paco:17:5: method `display` not found for `Good`; `print` requires one
+  note: read one field of a union, in an `unsafe` block, and print that
+error[PACO-E0311] input.paco:18:20: unknown field `missing`

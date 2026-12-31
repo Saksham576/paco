@@ -1,0 +1,12 @@
+module main;
+
+use wire;
+
+struct Header { other: string }
+
+fn main() {
+    print(wire::total());
+    print(size_of<wire::Header>());
+    print(offset_of<wire::Header>(len));
+    print(size_of<Header>());
+}

@@ -1,0 +1,29 @@
+use stdlib::time;
+
+fn main() {
+    let running = Arc::new(Mutex::new(0));
+    let most = Arc::new(Mutex::new(0));
+    scope(|s| {
+        s.limit(1);
+        s.spawn(|| {
+            let child = spawn { 5 };
+            print(child.join().unwrap_or(0))
+        });
+    });
+    scope(|s| {
+        s.limit(2);
+        for _ in 0..8 {
+            s.spawn(|| {
+                let now = running.update(|n| {
+                    *n += 1;
+                    *n
+                });
+                most.update(|m| if now > *m { *m = now });
+                time::sleep(time::Duration::millis(2 as u64));
+                running.update(|n| *n -= 1);
+            });
+        }
+    });
+    print(most.read(|m| *m <= 2));
+    scope(|s| s.limit(0));
+}

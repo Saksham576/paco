@@ -1,0 +1,17 @@
+module main;
+
+fn work() -> i64 { 1 }
+
+fn broken() -> i64 { panic("boom") }
+
+fn main() {
+    print((spawn work()).join());
+    print((spawn broken()).join());
+    let (tx, rx) = channel<i64>(1);
+    tx.close();
+    print(rx.recv());
+    match tx.send(1) {
+        Ok(_) => print("sent"),
+        Err(e) => print(e),
+    }
+}

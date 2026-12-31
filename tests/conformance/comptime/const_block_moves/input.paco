@@ -1,0 +1,26 @@
+use stdlib::string;
+
+const MOVED: i64 = comptime {
+    let a = "x" + "y";
+    let b = a;
+    a.len()
+};
+const DANGLING: i64 = comptime {
+    let r = { let n = 1; &n };
+    *r
+};
+
+struct Table {
+    size: i64,
+
+    const WIDTH: i64 = comptime {
+        let a = "x" + "y";
+        let b = a;
+        a.len()
+    };
+}
+
+fn main() {
+    print(MOVED);
+    print(DANGLING);
+}

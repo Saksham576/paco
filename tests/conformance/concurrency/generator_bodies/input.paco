@@ -1,0 +1,65 @@
+module main;
+
+// Every kind of value and control flow around a `yield`.
+
+use stdlib::string;
+enum Shape { Named(string), Pair(string, i64), Empty }
+iter fn literals() -> &string { let a = "lit"; let b: &string = &a; yield b; yield &"two"; let c = &"three"; print(*c); yield c; print(*c); }
+iter fn owned(s: Shape) -> string {
+    match s {
+        Shape::Named(n) => { yield "n"; yield n; }
+        Shape::Pair(p, k) => { let mut i = 0; while i < k { yield p + i.to_string(); i += 1; } }
+        Shape::Empty => {}
+    }
+    yield "end";
+}
+iter fn tuples(n: i64) -> (string, (i64, f64)) {
+    let (base, y) = ("t", 1.5);
+    for i in 0..n { let (a, b) = (base.to_upper(), y); yield (a, (i, b)); }
+}
+iter fn floats(x: f32, y: u8, z: bool, c: char) -> f32 {
+    let mut a = x; if z { yield a; } a = a * 2.0; yield a; yield y as f32; if c == 'x' { yield 9.0; }
+}
+iter fn units() -> () { print("u1"); yield (); print("u2"); yield (); }
+iter fn closures(f: fn(i64) -> i64) -> i64 { let k = 3; let g = |x: i64| f(x) * k; yield g(1); yield g(2); }
+iter fn generic<T: Display>(items: Vec<T>) -> string { for x in items { yield x.display(); } }
+iter fn opt() -> Option<string> { yield Some("a"); yield None; yield Some("b" + "c"); }
+iter fn nested(gs: Vec<Generator<i64>>) -> i64 { for g in gs { for x in g { yield x; } } }
+iter fn upto(n: i64) -> i64 { let mut i = 0; while i < n { yield i; i += 1; } }
+iter fn arrays() -> i64 {
+    let a = [1, 2, 3];
+    let names = ["x" + "1", "y" + "2"];
+    for x in &a { yield *x; }
+    print(names[1]);
+}
+#[repr(align(32))]
+struct Wide { value: i64 }
+iter fn aligned() -> &Wide {
+    let first = 1 as u8;
+    let wide = Wide { value: 5 };
+    yield &wide;
+    print(first);
+}
+fn maybe(g: &mut Generator<i64>) -> Option<i64> { let v = g.next()?; Some(v + 100) }
+fn main() {
+    for l in literals() { print(*l); }
+    for l in owned(Shape::Named("nm" + "x")) { print(l); }
+    for l in owned(Shape::Pair("p" + "q", 2)) { print(l); }
+    for l in owned(Shape::Empty) { print(l); }
+    for (a, (b, c)) in tuples(2) { print(a); print(b); print(c); }
+    for f in floats(1.5, 7, true, 'x') { print(f); }
+    for _ in units() { print("in"); }
+    for x in closures(|v| v + 10) { print(x); }
+    let mut v: Vec<string> = Vec::new(); v.push("q" + "r"); v.push("s");
+    for x in generic(v) { print(x); }
+    for x in opt() { print(x); }
+    let mut gs: Vec<Generator<i64>> = Vec::new(); gs.push(upto(2)); gs.push(upto(3)); 
+    print(nested(gs).map(|x| x * 2).filter(|x| *x > 0).collect<Vec<i64>>());
+    let mut u = upto(1); print(maybe(&mut u)); print(maybe(&mut u));
+    for x in arrays() { print(x); }
+    for wide in aligned() { print(wide.value); print((wide as *const Wide) as u64 % 32); }
+    let h = spawn runs(5); print(h.join());
+    let mut early = owned(Shape::Pair("early" + "", 100));
+    for x in early { print(x); break; }
+}
+fn runs(n: i64) -> i64 { let mut t = 0; for x in upto(n) { t += x; } t }

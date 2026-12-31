@@ -1,0 +1,13 @@
+S { n: 1, name: s }
+Some(1)
+[a, b]
+(1, x)
+Missing(file)
+Missing(k)
+mn
+Other
+[1, 2]
+1.5
+ab
+kept
+explicit panic

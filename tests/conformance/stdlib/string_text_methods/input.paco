@@ -1,6 +1,6 @@
 use stdlib::string;
 
-fn show(label: string, pieces: &Vec<string>) {
+fn show(label: string, pieces: Vec<&string>) {
     let mut line = label + " " + pieces.len().to_string() + ":";
     for i in 0..pieces.len() {
         line = line + " [" + pieces[i] + "]";
@@ -23,14 +23,14 @@ fn show_float(parsed: Option<f64>) {
 }
 
 fn main() {
-    show("split", &"a,b,,c".split(&","));
-    show("split-multi", &"x::y::".split(&"::"));
-    show("split-utf8", &"café→thé→ok".split(&"→"));
-    show("split-empty-sep", &"abc".split(&""));
-    show("split-absent", &"abc".split(&";"));
-    show("lines", &"one\ntwo\r\n\nthree\n".lines());
-    show("lines-last", &"a\nb".lines());
-    show("lines-empty", &"".lines());
+    show("split", "a,b,,c".split(&",").collect());
+    show("split-multi", "x::y::".split(&"::").collect());
+    show("split-utf8", "café→thé→ok".split(&"→").collect());
+    show("split-empty-sep", "abc".split(&"").collect());
+    show("split-absent", "abc".split(&";").collect());
+    show("lines", "one\ntwo\r\n\nthree\n".lines().collect());
+    show("lines-last", "a\nb".lines().collect());
+    show("lines-empty", "".lines().collect());
 
     print("[" + "  \t café \n".trim() + "]");
     print("[" + "  café ".trim_start() + "]");

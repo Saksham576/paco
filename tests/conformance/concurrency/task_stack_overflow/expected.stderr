@@ -1,0 +1,1 @@
+fatal: stack overflow in a task (stack size 1048576 bytes); raise it with PACO_TASK_STACK

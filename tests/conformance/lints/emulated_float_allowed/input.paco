@@ -1,0 +1,11 @@
+#[allow(emulated_float)]
+fn scale(x: bf16, y: bf16) -> bf16 { x * y }
+
+#[allow(emulated_float)]
+struct Weights {
+    first: f16,
+
+    fn doubled(&self) -> f16 { self.first + self.first }
+}
+
+fn main() {}

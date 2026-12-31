@@ -1,0 +1,11 @@
+error[PACO-E0602] input.paco:5:21: a task cannot borrow `mine`, which is declared inside its `scope`
+  note at input.paco:2:11: this closure returns before the task has to end
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+error[PACO-E0602] input.paco:9:21: a task cannot borrow `mine`, which is declared inside its `scope`
+  note at input.paco:2:11: this closure returns before the task has to end
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+error[PACO-E0602] input.paco:13:21: a task cannot borrow `t`, which is declared inside its `scope`
+  note at input.paco:2:11: this closure returns before the task has to end
+  note at input.paco:12:16: borrowed here
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+

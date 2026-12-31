@@ -1,0 +1,23 @@
+struct S {
+    tag: string,
+    log: Rc<RefCell<Vec<string>>>,
+
+    fn record(&self) {
+        self.log.update(|v| v.push(self.tag.clone()));
+    }
+
+    fn record_mut(&mut self) {
+        self.log.update(|v| v.push(self.tag.clone()));
+        self.tag = "again";
+        self.log.update(|v| v.push(self.tag.clone()));
+    }
+}
+
+fn main() {
+    let log: Rc<RefCell<Vec<string>>> = Rc::new(RefCell::new(Vec::new()));
+    let mut s = S { tag: "hello", log: log.clone() };
+    s.record();
+    s.record_mut();
+    log.read(|v| print(v.len()));
+    log.read(|v| print(v.join(&",")));
+}

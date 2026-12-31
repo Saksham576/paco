@@ -11,7 +11,10 @@ impl Signature for Types {
     fn shape(&self, ty: &Self::Ty) -> Shape<Self::Ty> {
         match *ty {
             "bool" => closed(&[("true", &[]), ("false", &[])]),
-            "int" => Shape::Open,
+            "int" => Shape::Ints { min: i64::MIN.into(), max: i64::MAX.into() },
+            "byte" => Shape::Ints { min: 0, max: 255 },
+            "char" => Shape::Chars,
+            "(byte, bool)" => closed(&[("", &["byte", "bool"])]),
             "Maybe" => closed(&[("Maybe::Some", &["int"]), ("Maybe::None", &[])]),
             "Shape" => closed(&[("Shape::Rect", &["int"])]),
             "E" => closed(&[("E::A", &[]), ("E::B", &["int"])]),
@@ -335,6 +338,67 @@ fn a_pattern_of_an_unanalysed_type_covers_nothing_and_is_not_reported() {
 
     assert!(report.unreachable_arms.is_empty());
     assert_eq!(report.missing_witness.as_deref(), Some("_"));
+}
+
+#[test]
+fn ranges_that_reach_both_ends_of_the_type_cover_it() {
+    let halves = [arm(int_range(0, 127)), arm(int_range(128, 255))];
+    let either = [arm(Pat::Or(vec![int_range(0, 127), int_range(128, 255)], span()))];
+    let wider = [arm(int_range(0, 255)), arm(Pat::Wildcard(span()))];
+
+    assert_eq!(analyze_match(&halves, &"byte", &Types).missing_witness, None);
+    assert_eq!(analyze_match(&either, &"byte", &Types).missing_witness, None);
+    assert_eq!(missed_by(&int_range(0, 255), &"byte", &Types), None);
+    let report = analyze_match(&wider, &"byte", &Types);
+    assert_eq!(report.unreachable_arms.len(), 1);
+    assert_eq!(report.unreachable_arms[0].witness.as_deref(), Some("_"));
+}
+
+#[test]
+fn a_gap_between_ranges_is_the_missing_value() {
+    let hole = [arm(int_range(0, 127)), arm(int_range(129, 255))];
+    let tail = [arm(int_range(0, 99))];
+    let pair = [
+        arm(Pat::Tuple(vec![int_range(0, 99), Pat::Wildcard(span())], span())),
+        arm(Pat::Tuple(vec![Pat::Wildcard(span()), Pat::Literal(Literal::Bool(true), span())], span())),
+    ];
+
+    assert_eq!(analyze_match(&hole, &"byte", &Types).missing_witness.as_deref(), Some("128"));
+    assert_eq!(analyze_match(&tail, &"byte", &Types).missing_witness.as_deref(), Some("100..=255"));
+    assert_eq!(analyze_match(&pair, &"(byte, bool)", &Types).missing_witness.as_deref(), Some("(100..=255, false)"));
+}
+
+#[test]
+fn a_range_covered_by_two_others_together_is_unreachable() {
+    let arms = [arm(int_range(0, 9)), arm(int_range(10, 19)), arm(int_range(5, 14)), arm(int_range(5, 20))];
+
+    let report = analyze_match(&arms, &"int", &Types);
+
+    assert_eq!(report.unreachable_arms.len(), 1);
+    assert_eq!(report.unreachable_arms[0].index, 2);
+    assert_eq!(report.unreachable_arms[0].witness.as_deref(), Some("5..=14"));
+}
+
+#[test]
+fn surrogates_are_not_missing_characters() {
+    let chars = |start, end| Pat::Range {
+        start: Box::new(Pat::Literal(Literal::Char(start), span())),
+        end: Box::new(Pat::Literal(Literal::Char(end), span())),
+        inclusive: true,
+        span: span(),
+    };
+    let arms = [arm(chars('\0', '\u{D7FF}')), arm(chars('\u{E000}', '\u{10FFFF}'))];
+
+    assert_eq!(analyze_match(&arms, &"char", &Types).missing_witness, None);
+}
+
+fn int_range(start: i128, end: i128) -> Pat {
+    Pat::Range {
+        start: Box::new(Pat::Literal(Literal::Int(start), span())),
+        end: Box::new(Pat::Literal(Literal::Int(end), span())),
+        inclusive: true,
+        span: span(),
+    }
 }
 
 fn variant(enum_name: &str, variant: &str, fields: Vec<Pat>) -> Pat {

@@ -1,0 +1,106 @@
+struct Noisy {
+    id: i64,
+
+    fn drop(&mut self) { print("drop " + self.id.to_string()); }
+}
+
+#[derive(Clone, Copy, Eq, Display)]
+struct P { x: i64, y: i64 }
+
+struct Grid<const N: i64> { cells: [[i64; N]; N] }
+
+const SIZE: i64 = 2 + 2;
+
+fn first<const N: i64>(a: &[i64; N]) -> i64 { a[0] + N }
+
+fn doubled<const N: i64>(a: [i64; N]) -> [i64; N * 2] {
+    let mut out = [0; N * 2];
+    for i in 0..N { out[i] = a[i]; out[N + i] = a[i]; }
+    out
+}
+
+fn fill(xs: &mut []i64, v: i64) { for i in 0..xs.len() { xs[i] = v; } }
+
+fn side_effect() -> i64 { print("effect"); 7 }
+
+fn make(n: i64) -> [string; 2] { [n.to_string(), "b" + n.to_string()] }
+
+fn bump(b: [i64; 3]) -> i64 { let mut a = b; a[0] = 100; a[0] + a[1] }
+
+fn show<T: Display>(value: &T) { print(value); }
+
+fn main() {
+    print(first(&[1, 2, 3]));
+    print(first(&[1, 2, 3, 4, 5]));
+    let e: [i64; 0] = [side_effect(); 0];
+    print(e.len());
+    print(doubled([4, 5]));
+    let mut m = [[0; 3]; 2];
+    m[1][2] = 9;
+    m[0][0] += 4;
+    print(m);
+    let copy = m;
+    m[0] = [7, 7, 7];
+    print(copy);
+    print(m);
+    let mut z = [1; SIZE];
+    fill(&mut z, 3);
+    fill(&mut z[1..3], 5);
+    print(z);
+    let v = &z[2..4];
+    print(v.len());
+    let s = make(3);
+    for t in &s { print(t); }
+    for t in s { print(t); }
+    let mut q = [3, 1, 2];
+    q.sort();
+    print(q);
+    q.sort_by(|a, b| *b - *a);
+    print(q);
+    for x in &mut q { *x = *x * 2; }
+    print(q == [6, 4, 2]);
+    print(q != [6, 4, 2]);
+    print([1, 2] < [1, 3]);
+    print(["a", "b"].clone());
+    print(bump(q));
+    print(q);
+    let ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+    let p = ps[1];
+    print(p);
+    print(ps);
+    print(ps[0].y);
+    let reps = [P { x: 9, y: 9 }; 3];
+    print(reps[2] == P { x: 9, y: 9 });
+    let g = Grid { cells: [[1, 2], [3, 4]] };
+    print(g.cells[1][0]);
+    show(&(1, [1, 2]));
+    print(([1, 2], "x") == ([1, 2], "x"));
+    let noisy = [Noisy { id: 1 }, Noisy { id: 2 }];
+    print(noisy[1].id);
+    let mut other = [Noisy { id: 3 }];
+    other[0] = Noisy { id: 4 };
+    let mut set: Set<[i64; 2]> = Set::new();
+    set.insert([1, 2]);
+    print(set.contains(&[1, 2]));
+    print(set.contains(&[2, 1]));
+    let o: Option<[i64; 2]> = Option::Some([5, 6]);
+    match o { Option::Some(a) => print(a[1]), Option::None => {} }
+    let mut vs: Vec<[f32; 3]> = Vec::new();
+    vs.push([1.0, 2.0, 3.0]);
+    vs.push([4.0; 3]);
+    print(vs);
+    let big = [1.5; 1000];
+    let big2 = big;
+    print(big2[999] + big2[0]);
+    let table = comptime { let mut t = [0; 5]; for i in 0..5 { t[i] = i * i; } t };
+    print(table);
+    print(q.get(1).unwrap());
+    print(q.get(7).is_none());
+    print(q.first().unwrap());
+    print(q.contains(&4));
+    let f = move || q[0] + q[1];
+    print(f());
+    let b = Box::new([1, 2, 3]);
+    print(b[1]);
+    print(noisy.len());
+}

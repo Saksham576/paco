@@ -298,6 +298,45 @@ fn main() {
     assert_eq!(output, "\"a\" + \", \" + \"b\" + \", \" + \"c\"\n");
 }
 
+/// `paco.mod`'s `ffi` relies on native code being visible in the source of a
+/// dependency (#367).
+#[test]
+fn a_string_cannot_become_native_code() {
+    let join = |pieces: &str| {
+        run(&format!(
+            "fn main() {{\n    comptime {{\n        let mut pieces: Vec<Code> = Vec::new();\n        {pieces}\n    }}\n}}\n"
+        ))
+        .expect_err("should be rejected")
+        .to_string()
+    };
+    let one = "pieces.push(quote { 1 });";
+    let error = join(&format!("{one} {one} print(code_to_string(Code::join(pieces, \" + unsafe {{ 2 }} + \")))"));
+    assert!(error.contains("cannot contain `unsafe` or `extern`"), "{error}");
+
+    let halves = r#"pieces.push(Code::ident("un")); pieces.push(Code::ident("safe")); pieces.push(quote { { 1 } });"#;
+    let error = join(&format!("{halves} print(code_to_string(Code::join(pieces, \"\")))"));
+    assert!(error.contains("cannot contain `unsafe` or `extern`"), "{error}");
+
+    let error = join(r#"print(code_to_string(quote { a.#("b + unsafe { 2 }") }))"#);
+    assert!(error.contains("must evaluate to a name"), "{error}");
+}
+
+#[test]
+fn native_code_written_in_a_quote_can_be_joined() {
+    let output = run(r#"
+fn main() {
+    comptime {
+        let mut pieces: Vec<Code> = Vec::new();
+        pieces.push(quote { 2 });
+        pieces.push(quote { unsafe { 1 } });
+        print(code_to_string(Code::join(pieces, " + ")))
+    }
+}
+"#)
+    .expect("should evaluate");
+    assert!(output.contains("unsafe"), "{output}");
+}
+
 #[test]
 fn a_type_typed_parameter_can_be_passed_to_fields_of_or_type_name_on_itself() {
     // Bug found implementing `phase-9-comptime` task 7.1 (`derive_display`

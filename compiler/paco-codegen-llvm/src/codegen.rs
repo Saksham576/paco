@@ -13,15 +13,20 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionTy
 use inkwell::values::{BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::{AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, IntPredicate, OptimizationLevel};
 
+use crate::c_struct::Callee;
+use paco_mir::generator::GeneratorFrame;
 use paco_mir::glue::{
-    CELL_COUNT_OFFSET, CELL_LOCK_OFFSET, CELL_VALUE_OFFSET, CLOSURE_HEADER, MAX_REGISTER_OWNERS, SLICE_DATA_OFFSET,
-    SLICE_LEN_OFFSET, STATIC_ENV_COUNT, VTABLE_HEADER, boxed, element_size,
+    CELL_COUNT_OFFSET, CELL_LOCK, CELL_LOCK_OFFSET, CELL_POISONED_BIT, CELL_UNLOCK, CELL_VALUE_OFFSET, CELL_WRITER,
+    CLOSURE_HEADER, CellUnlock, MAX_REGISTER_OWNERS, SLICE_DATA_OFFSET, SLICE_LEN_OFFSET, STATIC_ENV_COUNT,
+    VTABLE_HEADER, boxed, crosses_tasks, element_size,
 };
 use paco_mir::{
-    BOX_NEW, BasicBlockId, BinOp, Body, Constant, Local, MathOp, ObjectFile, Operand, Place, Profile, Rvalue,
-    Statement, Target, Terminator, TypeLayouts, UnOp,
+    ALLOCATOR_ALIGN, BOX_NEW, BasicBlockId, BinOp, Body, CAbi, Constant, Local, MathOp, ObjectFile, Operand, Place,
+    Profile, Rvalue, SigAbi, Statement, Target, Terminator, TypeLayouts, UnOp,
 };
 use paco_types::{FloatWidth, IntWidth, Type};
+
+use crate::generator::Suspended;
 
 /// The runtime entry points every program may call, with their parameter
 /// count and whether they return a status (`i32`), a pointer (`i64`) or
@@ -35,11 +40,10 @@ const FFI_FUNCTIONS: &[(&str, usize, FfiReturn)] = &[
     ("paco_rt_join", 4, FfiReturn::Status),
     ("paco_rt_spawn", 4, FfiReturn::Pointer),
     ("paco_rt_spawn_blocking", 4, FfiReturn::Pointer),
+    ("paco_rt_start_task", 0, FfiReturn::None),
     ("paco_calloc", 2, FfiReturn::Pointer),
-    ("paco_rt_receiver_is_ready", 1, FfiReturn::Status),
-    ("paco_rt_generator_new", 3, FfiReturn::Pointer),
-    ("paco_rt_generator_yield", 2, FfiReturn::Status),
-    ("paco_rt_generator_next", 3, FfiReturn::Status),
+    ("paco_rt_select", 3, FfiReturn::Pointer),
+    ("paco_calloc_aligned", 4, FfiReturn::Pointer),
 ];
 
 #[derive(Clone, Copy)]
@@ -86,14 +90,33 @@ impl<'a> LlvmBackend<'a> {
             Generator::new(context, &module, self.layouts, locator.as_ref(), target.profile == Profile::Debug);
         generator.declare(&self.bodies, &self.imports, &self.externs);
         crate::glue::build(&mut generator, &self.bodies, &self.imports);
+        generator.frames = self
+            .bodies
+            .iter()
+            .filter(|(_, body)| body.generator_params.is_some())
+            .map(|(name, body)| {
+                let frame = GeneratorFrame::of(body, self.layouts, |ty| generator.glue.contains_key(ty));
+                (name.clone(), std::rc::Rc::new(frame))
+            })
+            .collect();
         for (name, body) in &self.bodies {
             generator.define(name, body);
         }
+        generator.add_function_attributes();
         generator.finish_debug_info();
         if let Some((_, entry)) = self.bodies.iter().find(|(name, _)| name == paco_mir::ENTRY_SYMBOL) {
             let flag = module.add_global(context.i8_type(), None, paco_mir::ENTRY_RETURNS_VALUE_SYMBOL);
             flag.set_initializer(&context.i8_type().const_int((entry.return_ty != Type::Unit) as u64, false));
             flag.set_constant(true);
+        }
+        if target.triple.as_deref().unwrap_or(std::env::consts::OS).contains("linux") {
+            // A section per function lets `--gc-sections` drop the ones nothing
+            // calls, and the parts of the runtime only they use.
+            for (name, _) in &self.bodies {
+                if let Some(function) = module.get_function(name) {
+                    function.as_global_value().set_section(Some(&format!(".text.{name}")));
+                }
+            }
         }
         module.verify().map_err(|error| format!("invalid LLVM module: {}", error.to_string()))?;
         if target.profile == Profile::Release {
@@ -169,12 +192,20 @@ pub(crate) struct Generator<'ctx, 'm, 'a> {
     pub(crate) layouts: &'a TypeLayouts<'a>,
     pub(crate) glue: HashMap<Type, (FunctionValue<'ctx>, FunctionValue<'ctx>)>,
     params: HashMap<String, Vec<Type>>,
+    /// The layout of each generator, by its resume function.
+    pub(crate) frames: HashMap<String, std::rc::Rc<GeneratorFrame>>,
+    /// The convention C uses on the target.
+    pub(crate) convention: CAbi,
+    /// The functions that pass a struct to C, or take one from it, by value.
+    c_abis: HashMap<String, SigAbi>,
     strings: HashMap<String, PointerValue<'ctx>>,
     locator: Option<&'a paco_mir::SourceLocator<'a>>,
     frame_pointers: bool,
     c_strings: HashMap<String, PointerValue<'ctx>>,
     locations: Vec<(Vec<Location<'ctx>>, Location<'ctx>)>,
     here: std::cell::Cell<Location<'ctx>>,
+    /// The block and statement being compiled.
+    position: std::cell::Cell<(usize, usize)>,
     /// Where the function being defined can panic.
     table: std::cell::RefCell<paco_mir::LocationTable<PointerValue<'ctx>>>,
     /// Stands for `table` in the code until `define_table` writes it.
@@ -210,7 +241,7 @@ const PANIC_MESSAGES: [&str; 10] = [
 ];
 
 /// The builtins a call to which becomes a call to the runtime's `paco_<name>`.
-const RUNTIME_INTRINSICS: [&str; 65] = [
+const RUNTIME_INTRINSICS: [&str; 78] = [
     "string_len_bytes",
     "string_next_char_boundary",
     "string_char_at",
@@ -234,6 +265,7 @@ const RUNTIME_INTRINSICS: [&str; 65] = [
     "char_to_string",
     "arg_count",
     "arg_at",
+    "string_as_bytes",
     "string_to_bytes",
     "string_from_bytes",
     "bytes_write_string",
@@ -243,15 +275,27 @@ const RUNTIME_INTRINSICS: [&str; 65] = [
     "rt_sleep_ns",
     "rt_monotonic_ns",
     "rt_wall_ns",
+    "rt_scope_open",
+    "rt_scope_select",
+    "rt_scope_limit",
+    "rt_scope_deadline",
+    "rt_scope_cancel",
+    "rt_scope_wait",
+    "rt_scope_close",
+    "rt_cancelled",
     "rt_wait_fd",
     "rt_exit",
     "rt_tcp_listen",
     "rt_tcp_port",
+    "rt_tcp_stop_listening",
     "rt_tcp_connect",
     "rt_tcp_accept",
     "rt_tcp_read",
     "rt_tcp_read_string",
     "rt_tcp_write",
+    "rt_tcp_set_deadline",
+    "rt_tcp_close",
+    "rt_tls_start",
     "rt_fs_read",
     "rt_fs_write",
     "rt_fs_list",
@@ -278,14 +322,18 @@ const RUNTIME_INTRINSICS: [&str; 65] = [
     "rt_os_error_message",
 ];
 
-struct Frame<'ctx, 'b> {
-    body: &'b Body,
-    function: FunctionValue<'ctx>,
-    entry: BasicBlock<'ctx>,
-    blocks: Vec<BasicBlock<'ctx>>,
+pub(crate) struct Frame<'ctx, 'b> {
+    pub(crate) body: &'b Body,
+    pub(crate) function: FunctionValue<'ctx>,
+    pub(crate) entry: BasicBlock<'ctx>,
+    pub(crate) blocks: Vec<BasicBlock<'ctx>>,
     locals: Vec<Storage<'ctx>>,
     flags: Vec<Option<PointerValue<'ctx>>>,
-    sret: Option<PointerValue<'ctx>>,
+    pub(crate) sret: Option<PointerValue<'ctx>>,
+    /// How the function crosses the C boundary, if structs do so by value.
+    pub(crate) c_abi: Option<SigAbi>,
+    /// In the resume function of a generator.
+    pub(crate) suspended: Option<Suspended<'ctx, 'b>>,
 }
 
 impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
@@ -303,12 +351,16 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             layouts,
             glue: HashMap::new(),
             params: HashMap::new(),
+            frames: HashMap::new(),
+            convention: CAbi::of(&module.get_triple().as_str().to_string_lossy()),
+            c_abis: HashMap::new(),
             strings: HashMap::new(),
             locator,
             frame_pointers,
             c_strings: HashMap::new(),
             locations: Vec::new(),
             here: std::cell::Cell::new((None, 0, 0)),
+            position: std::cell::Cell::new((0, 0)),
             table: Default::default(),
             table_address: std::cell::Cell::new(None),
             debug_info: None,
@@ -379,13 +431,24 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn finish_debug_info(&mut self) {
-        for function in self.module.get_functions() {
-            if function.count_basic_blocks() > 0 && self.frame_pointers {
-                let attribute = self.context.create_string_attribute("frame-pointer", "all");
-                function.add_attribute(inkwell::attributes::AttributeLoc::Function, attribute);
+    fn add_function_attributes(&self) {
+        let mut attributes = Vec::new();
+        if self.frame_pointers {
+            attributes.push(self.context.create_string_attribute("frame-pointer", "all"));
+        }
+        // A frame larger than the guard page below the stack must not step
+        // over it. On Windows LLVM probes such frames without being asked.
+        if !self.module.get_triple().as_str().to_string_lossy().contains("windows") {
+            attributes.push(self.context.create_string_attribute("probe-stack", "inline-asm"));
+        }
+        for function in self.module.get_functions().filter(|function| function.count_basic_blocks() > 0) {
+            for attribute in &attributes {
+                function.add_attribute(inkwell::attributes::AttributeLoc::Function, *attribute);
             }
         }
+    }
+
+    fn finish_debug_info(&mut self) {
         let Some(debug) = &self.debug_info else { return };
         debug.builder.finalize();
         let i32_ = self.context.i32_type();
@@ -528,7 +591,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
     }
 
     /// Leaves for the unwind block if the task is unwinding.
-    fn check_unwinding(&self) {
+    pub(crate) fn check_unwinding(&self) {
         if self.cleaning.get() {
             return;
         }
@@ -582,7 +645,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn llvm_ty(&self, ty: &Type) -> Option<BasicTypeEnum<'ctx>> {
+    pub(crate) fn llvm_ty(&self, ty: &Type) -> Option<BasicTypeEnum<'ctx>> {
         let context = self.context;
         Some(match ty {
             Type::Int(IntWidth::I8 | IntWidth::U8) | Type::Bool => context.i8_type().into(),
@@ -594,6 +657,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             Type::Struct(..)
             | Type::Enum(..)
             | Type::Tuple(_)
+            | Type::Array(_)
             | Type::Slice(_)
             | Type::String
             | Type::Borrow { .. }
@@ -614,8 +678,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
 
     pub(crate) fn is_real_aggregate(&self, ty: &Type) -> bool {
         matches!(ty, Type::Struct(name, _) if self.layouts.has_struct(name))
-            || matches!(ty, Type::Enum(..) | Type::Tuple(_) | Type::Slice(_) | Type::String)
-            || paco_mir::is_slice_view(ty)
+            || matches!(ty, Type::Enum(..) | Type::Tuple(_) | Type::Array(_) | Type::Slice(_) | Type::String)
+            || paco_mir::is_view(ty)
     }
 
     fn size_align(&self, ty: &Type) -> (u64, u64) {
@@ -632,6 +696,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 let layout = self.layouts.tuple_layout(items);
                 (layout.size, layout.align)
             }
+            Type::Array(_) => self.layouts.size_align(ty),
             Type::Slice(_) | Type::String | Type::Borrow { .. } => (16, 8),
             other => panic!("not a real aggregate: {other:?}"),
         }
@@ -671,14 +736,24 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             self.module.add_function(name, ty, Some(Linkage::External));
         }
         for (name, params, return_ty) in externs {
+            if let Some(abi) = self.c_abi(params, return_ty) {
+                self.declare_c(name, &abi, params, return_ty);
+                self.c_abis.insert(name.clone(), abi);
+                continue;
+            }
             let params: Vec<_> = params.iter().filter_map(|param| self.llvm_ty(param)).collect();
             let ty = self.fn_type(&params, self.llvm_ty(return_ty));
             self.module.add_function(name, ty, Some(Linkage::External));
         }
         for (name, body) in bodies.iter().chain(imports) {
-            self.module.add_function(name, self.body_fn_type(body), Some(Linkage::External));
-            self.params
-                .insert(name.clone(), body.locals[..body.param_count].iter().map(|local| local.ty.clone()).collect());
+            let params: Vec<Type> = body.locals[..body.param_count].iter().map(|local| local.ty.clone()).collect();
+            if let Some(abi) = self.body_c_abi(body) {
+                self.declare_c(name, &abi, &params, &body.return_ty);
+                self.c_abis.insert(name.clone(), abi);
+            } else {
+                self.module.add_function(name, self.body_fn_type(body), Some(Linkage::External));
+            }
+            self.params.insert(name.clone(), params);
         }
     }
 
@@ -830,46 +905,66 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         let blocks: Vec<_> = body.blocks.iter().map(|_| self.block(function)).collect();
         let entry = self.context.prepend_basic_block(blocks[0], "entry");
         self.builder.position_at_end(entry);
+        let layout = self.frames.get(name).cloned();
+        let suspended = layout.as_deref().map(|frame| Suspended {
+            frame,
+            block: function.get_first_param().expect("the generator's block").into_pointer_value(),
+        });
         let borrowed = borrowed_locals(body);
         let mut locals = Vec::with_capacity(body.locals.len());
         for (index, local) in body.locals.iter().enumerate() {
+            let kept = suspended.and_then(|kept| self.kept(kept, kept.frame.locals[index]));
+            let slot = |size, align| kept.unwrap_or_else(|| self.entry_alloca(entry, size, align));
             locals.push(match self.llvm_ty(&local.ty) {
                 None => Storage::Unit,
                 Some(_) if self.is_real_aggregate(&local.ty) => {
                     let (size, align) = self.size_align(&local.ty);
-                    Storage::Aggregate(self.entry_alloca(entry, size, align), size)
+                    Storage::Aggregate(slot(size, align), size)
                 }
-                Some(ty) if borrowed.contains(&(index as u32)) => Storage::Stack(self.entry_alloca(entry, 8, 8), ty),
-                Some(ty) => Storage::Register(self.entry_alloca(entry, 8, 8), ty),
+                Some(ty) if borrowed.contains(&(index as u32)) => Storage::Stack(slot(8, 8), ty),
+                Some(ty) => Storage::Register(slot(8, 8), ty),
             });
         }
         let flags = body
             .locals
             .iter()
-            .map(|local| {
+            .enumerate()
+            .map(|(index, local)| {
                 self.glue.contains_key(&local.ty).then(|| {
+                    if let Some(kept) = suspended.and_then(|kept| self.kept(kept, kept.frame.flags[index])) {
+                        return kept;
+                    }
                     let flag = self.entry_alloca(entry, 1, 1);
                     self.store(flag, 0, self.i8().const_zero().into());
                     flag
                 })
             })
             .collect();
-        let mut frame = Frame { body, function, entry, blocks, locals, flags, sret: None };
+        let mut frame = Frame { body, function, entry, blocks, locals, flags, sret: None, c_abi: None, suspended };
 
-        let mut params = function.get_param_iter();
-        if self.is_real_aggregate(&body.return_ty) {
-            frame.sret = Some(params.next().expect("sret parameter").into_pointer_value());
+        let mut params: Vec<_> = function.get_param_iter().collect();
+        if let Some(abi) = self.c_abis.get(name) {
+            params = self.receive(&mut frame, abi);
+            frame.c_abi = Some(abi.clone());
+        } else if self.is_real_aggregate(&body.return_ty) {
+            frame.sret = Some(params.remove(0).into_pointer_value());
         }
         let param_locals = (0..body.param_count).filter(|index| self.llvm_ty(&body.locals[*index].ty).is_some());
         for (index, value) in param_locals.zip(params) {
             self.write_unowned(&frame, &Place::Local(Local(index as u32)), value);
             self.set_flag(&frame, Local(index as u32), true);
         }
-        self.builder.build_unconditional_branch(frame.blocks[0]).expect("br");
+        match suspended {
+            Some(suspended) => self.enter_generator(&frame, suspended),
+            None => {
+                self.builder.build_unconditional_branch(frame.blocks[0]).expect("br");
+            }
+        }
 
         for (index, block) in body.blocks.iter().enumerate() {
             self.builder.position_at_end(frame.blocks[index]);
             for (statement_index, statement) in block.statements.iter().enumerate() {
+                self.position.set((index, statement_index));
                 let here = self.locations[index].0[statement_index];
                 self.here.set(here);
                 self.set_debug_location(here.1, here.2);
@@ -902,7 +997,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         self.cleaning.set(false);
         // The caller is unwinding too, and never reads what this returns.
         match (frame.sret, self.llvm_ty(&frame.body.return_ty)) {
-            (Some(sret), _) => self.builder.build_return(Some(&sret)),
+            (Some(sret), _) => return self.return_aggregate(frame, sret),
             (None, None) => self.builder.build_return(None),
             (None, Some(ty)) => self.builder.build_return(Some(&ty.const_zero())),
         }
@@ -937,7 +1032,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn place_ty(&self, frame: &Frame<'ctx, '_>, place: &Place) -> Type {
+    pub(crate) fn place_ty(&self, frame: &Frame<'ctx, '_>, place: &Place) -> Type {
         match place {
             Place::Local(local) => frame.body.locals[local.0 as usize].ty.clone(),
             Place::Field { base, field } => self.field_of(&self.place_ty(frame, base), field).0,
@@ -950,7 +1045,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn operand_ty(&self, frame: &Frame<'ctx, '_>, operand: &Operand) -> Type {
+    pub(crate) fn operand_ty(&self, frame: &Frame<'ctx, '_>, operand: &Operand) -> Type {
         match operand {
             Operand::Copy(place) | Operand::Move(place) => self.place_ty(frame, place),
             Operand::Constant(constant) => match constant {
@@ -978,6 +1073,15 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
+    /// The address of what `place` holds, for reaching a part of it: a local that
+    /// is a borrow stands for what it points at, wherever the borrow itself is.
+    fn held_address(&self, frame: &Frame<'ctx, '_>, place: &Place) -> (PointerValue<'ctx>, Type) {
+        match place {
+            Place::Local(_) => (self.as_ptr(self.read_place(frame, place)), self.place_ty(frame, place)),
+            _ => self.place_address(frame, place),
+        }
+    }
+
     fn place_address(&self, frame: &Frame<'ctx, '_>, place: &Place) -> (PointerValue<'ctx>, Type) {
         match place {
             Place::Local(local) => {
@@ -985,41 +1089,53 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 let address = match frame.locals[local.0 as usize] {
                     Storage::Register(slot, ty) => self.as_ptr(self.load(ty, slot, 0)),
                     Storage::Stack(slot, _) | Storage::Aggregate(slot, _) => slot,
-                    Storage::Unit => panic!("place has no value (unit-typed local {local:?})"),
+                    // No bytes are read or written through it; it is only not null.
+                    Storage::Unit => self.as_ptr(self.context.i64_type().const_int(1, false).into()),
                 };
                 (address, ty)
             }
             Place::Field { base, field } => {
-                let (base_address, base_ty) = self.place_address(frame, base);
+                let (base_address, base_ty) = self.held_address(frame, base);
                 let (field_ty, offset) = self.field_of(&base_ty, field);
                 (self.offset(base_address, offset as i64), field_ty)
             }
             Place::VariantField { base, variant, index } => {
-                let (base_address, base_ty) = self.place_address(frame, base);
+                let (base_address, base_ty) = self.held_address(frame, base);
                 let (name, args) = enum_name_of(&base_ty);
                 let (field_ty, offset) = self.layouts.enum_variant_field(&name, &args, variant, *index);
                 (self.offset(base_address, offset as i64), field_ty)
             }
             Place::Index { base, index } => {
-                let (base_address, base_ty) = self.place_address(frame, base);
+                let (base_address, base_ty) = self.held_address(frame, base);
                 let elem_ty = slice_elem_of(&base_ty);
-                (self.slice_element_address(frame, base_address, index, &elem_ty), elem_ty)
+                let view = self.elements_at(base_address, &base_ty);
+                (self.element_address(frame, view, index, &elem_ty), elem_ty)
             }
             Place::Deref { address, ty } => (self.as_ptr(self.operand(frame, address)), ty.clone()),
         }
     }
 
-    /// Bounds-checked in every profile.
-    fn slice_element_address(
+    /// Where the elements of the array or slice at `address` start, and how
+    /// many there are.
+    fn elements_at(&self, address: PointerValue<'ctx>, ty: &Type) -> (PointerValue<'ctx>, IntValue<'ctx>) {
+        let ty = strip_borrow(ty);
+        if matches!(ty, Type::Array(_)) {
+            return (address, self.int(paco_mir::arrays::elements(ty) as i64));
+        }
+        let data = self.as_ptr(self.load(self.ptr().into(), address, i64::from(SLICE_DATA_OFFSET)));
+        (data, self.load(self.i64().into(), address, i64::from(SLICE_LEN_OFFSET)).into_int_value())
+    }
+
+    /// The address of element `index` of the `len` elements at `data`,
+    /// bounds-checked in every profile.
+    fn element_address(
         &self,
         frame: &Frame<'ctx, '_>,
-        base: PointerValue<'ctx>,
+        (data, len): (PointerValue<'ctx>, IntValue<'ctx>),
         index: &Operand,
         elem_ty: &Type,
     ) -> PointerValue<'ctx> {
         let size = element_size(elem_ty, self.layouts);
-        let data = self.as_ptr(self.load(self.ptr().into(), base, i64::from(SLICE_DATA_OFFSET)));
-        let len = self.load(self.i64().into(), base, i64::from(SLICE_LEN_OFFSET)).into_int_value();
         let index = self.coerce(self.operand(frame, index), self.i64().into()).into_int_value();
         let out_of_bounds = self.builder.build_int_compare(IntPredicate::UGE, index, len, "").expect("icmp");
         self.fail_if(frame.function, out_of_bounds, |generator| {
@@ -1032,9 +1148,9 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
     /// `&place[start..end]`, bounds-checked in every profile.
     fn subslice(&self, frame: &Frame<'ctx, '_>, place: &Place, start: &Operand, end: &Operand) -> BasicValueEnum<'ctx> {
         let descriptor = self.as_ptr(self.read_place(frame, place));
-        let elem_size = element_size(&slice_elem_of(&self.place_ty(frame, place)), self.layouts);
-        let data = self.as_ptr(self.load(self.ptr().into(), descriptor, i64::from(SLICE_DATA_OFFSET)));
-        let len = self.load(self.i64().into(), descriptor, i64::from(SLICE_LEN_OFFSET)).into_int_value();
+        let ty = self.place_ty(frame, place);
+        let elem_size = element_size(&slice_elem_of(&ty), self.layouts);
+        let (data, len) = self.elements_at(descriptor, &ty);
         let start = self.coerce(self.operand(frame, start), self.i64().into()).into_int_value();
         let end = self.coerce(self.operand(frame, end), self.i64().into()).into_int_value();
         // Unsigned, so that a negative bound is out of range too.
@@ -1052,7 +1168,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         view.into()
     }
 
-    fn read_place(&self, frame: &Frame<'ctx, '_>, place: &Place) -> BasicValueEnum<'ctx> {
+    pub(crate) fn read_place(&self, frame: &Frame<'ctx, '_>, place: &Place) -> BasicValueEnum<'ctx> {
         match place {
             Place::Local(local) => match frame.locals[local.0 as usize] {
                 Storage::Register(slot, ty) | Storage::Stack(slot, ty) => self.load(ty, slot, 0),
@@ -1071,7 +1187,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn write_place(&self, frame: &Frame<'ctx, '_>, place: &Place, value: BasicValueEnum<'ctx>) {
+    pub(crate) fn write_place(&self, frame: &Frame<'ctx, '_>, place: &Place, value: BasicValueEnum<'ctx>) {
         match place {
             Place::Local(local) => {
                 self.drop_local_if_owned(frame, *local, false);
@@ -1167,7 +1283,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
     /// A moved local gives up ownership, a moved field or payload of one is
     /// taken out of it. The borrow checker rejects a move out of anything
     /// else.
-    fn owned_operand(&self, frame: &Frame<'ctx, '_>, operand: &Operand) -> BasicValueEnum<'ctx> {
+    pub(crate) fn owned_operand(&self, frame: &Frame<'ctx, '_>, operand: &Operand) -> BasicValueEnum<'ctx> {
         let ty = self.operand_ty(frame, operand);
         if let Operand::Move(place) = operand
             && self.glue.contains_key(&ty)
@@ -1235,7 +1351,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
 
     /// Drops `local` if it owns a value. A drop that panics unwinds right
     /// after unless `then_unwind` is false, for a caller that checks later.
-    fn drop_local_if_owned(&self, frame: &Frame<'ctx, '_>, local: Local, then_unwind: bool) {
+    pub(crate) fn drop_local_if_owned(&self, frame: &Frame<'ctx, '_>, local: Local, then_unwind: bool) {
         let Some(flag) = frame.flags[local.0 as usize] else { return };
         let owned = self.load(self.i8().into(), flag, 0).into_int_value();
         let drop_block = self.block(frame.function);
@@ -1259,6 +1375,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
+    /// The descriptor of the string literal `text`. It outlives every frame, as
+    /// a borrow of a literal may.
     fn string_constant(&mut self, text: &str) -> PointerValue<'ctx> {
         if let Some(pointer) = self.strings.get(text) {
             return *pointer;
@@ -1268,6 +1386,12 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         global.set_initializer(&bytes);
         global.set_constant(true);
         global.set_linkage(Linkage::Private);
+        let words = [global.as_pointer_value().into(), self.int(text.len() as i64).into()];
+        let descriptor = self.context.const_struct(&words, false);
+        let global = self.module.add_global(descriptor.get_type(), None, "");
+        global.set_initializer(&descriptor);
+        global.set_constant(true);
+        global.set_linkage(Linkage::Private);
         let pointer = global.as_pointer_value();
         self.strings.insert(text.to_string(), pointer);
         pointer
@@ -1275,12 +1399,12 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
 
     fn operand(&self, frame: &Frame<'ctx, '_>, operand: &Operand) -> BasicValueEnum<'ctx> {
         match operand {
-            Operand::Constant(constant) => self.constant(frame, constant),
+            Operand::Constant(constant) => self.constant(constant),
             Operand::Copy(place) | Operand::Move(place) => self.read_place(frame, place),
         }
     }
 
-    fn constant(&self, frame: &Frame<'ctx, '_>, constant: &Constant) -> BasicValueEnum<'ctx> {
+    fn constant(&self, constant: &Constant) -> BasicValueEnum<'ctx> {
         match constant {
             Constant::Int(value, width) => {
                 self.llvm_ty(&Type::Int(*width)).expect("int").into_int_type().const_int(*value as u64, true).into()
@@ -1296,13 +1420,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             },
             Constant::Bool(value) => self.i8().const_int(u64::from(*value), false).into(),
             Constant::Char(value) => self.context.i32_type().const_int(u64::from(u32::from(*value)), false).into(),
-            Constant::Str(text) => {
-                let data = self.strings[text];
-                let descriptor = self.entry_alloca(frame.entry, 16, 8);
-                self.store(descriptor, i64::from(SLICE_DATA_OFFSET), data.into());
-                self.store(descriptor, i64::from(SLICE_LEN_OFFSET), self.int(text.len() as i64).into());
-                descriptor.into()
-            }
+            Constant::Str(text) => self.strings[text].into(),
             Constant::Unit => panic!("a unit value has no runtime representation"),
             Constant::Type(_) => panic!("a `type` value has no runtime representation"),
         }
@@ -1405,7 +1523,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             }
             Rvalue::Subslice { place, start, end } => self.subslice(frame, place, start, end),
             Rvalue::Discriminant(place) => {
-                let (address, ty) = self.place_address(frame, place);
+                let (address, ty) = self.held_address(frame, place);
                 let width = self.layouts.enum_tag_width(strip_borrow(&ty));
                 let tag = self.load(self.int_type(width).into(), address, 0).into_int_value();
                 if width.is_signed() {
@@ -1418,7 +1536,19 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 let address = self.as_ptr(self.operand(frame, address));
                 self.load(self.llvm_ty(ty).expect("cannot load a unit-typed value"), address, 0)
             }
-            Rvalue::RawAlloc { size } => self.entry_alloca(frame.entry, *size, 8).into(),
+            Rvalue::RawAlloc { size, align, offset } => {
+                let kept = frame
+                    .suspended
+                    .and_then(|kept| self.kept(kept, kept.frame.buffers.get(&self.position.get()).copied()));
+                if let Some(kept) = kept {
+                    return kept.into();
+                }
+                // The start of the slot is aligned; the block starts where its
+                // byte `offset` is aligned too.
+                let start = offset.next_multiple_of(*align) - offset;
+                let slot = self.entry_alloca(frame.entry, size + start, *align);
+                self.offset(slot, start as i64).into()
+            }
             Rvalue::Ref { place, .. } => self.place_address(frame, place).0.into(),
             Rvalue::Quote { .. } => panic!("`quote` is evaluated at compile time"),
             Rvalue::DropGlue(ty) => match self.glue.get(ty) {
@@ -1432,29 +1562,32 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 .as_global_value()
                 .as_pointer_value()
                 .into(),
+            Rvalue::Generator { resume, args } => self.new_generator(frame, resume, args),
             Rvalue::StaticEnv(thunk) => self.static_env(thunk),
-            Rvalue::Vtable { ty, methods } => {
-                let (size, align) = self.layouts.size_align(ty);
-                let drop = match self.glue.get(ty) {
-                    Some(&(drop, _)) => drop.as_global_value().as_pointer_value(),
-                    None => self.ptr().const_null(),
-                };
-                let mut words: Vec<BasicValueEnum<'ctx>> =
-                    vec![drop.into(), self.int(size as i64).into(), self.int(align as i64).into()];
-                debug_assert_eq!(words.len(), VTABLE_HEADER);
-                words.extend(methods.iter().map(|name| {
-                    let function = self.module.get_function(name);
-                    let function = function.unwrap_or_else(|| panic!("undeclared function `{name}`"));
-                    BasicValueEnum::from(function.as_global_value().as_pointer_value())
-                }));
-                let table = self.context.const_struct(&words, false);
-                let global = self.module.add_global(table.get_type(), None, "vtable");
-                global.set_initializer(&table);
-                global.set_constant(true);
-                global.set_linkage(Linkage::Private);
-                global.as_pointer_value().into()
-            }
+            Rvalue::Vtable { ty, methods } => self.vtable(ty, methods),
         }
+    }
+
+    fn vtable(&self, ty: &Type, methods: &[String]) -> BasicValueEnum<'ctx> {
+        let (size, align) = self.layouts.size_align(ty);
+        let drop = match self.glue.get(ty) {
+            Some(&(drop, _)) => drop.as_global_value().as_pointer_value(),
+            None => self.ptr().const_null(),
+        };
+        let mut words: Vec<BasicValueEnum<'ctx>> =
+            vec![drop.into(), self.int(size as i64).into(), self.int(align as i64).into()];
+        debug_assert_eq!(words.len(), VTABLE_HEADER);
+        words.extend(methods.iter().map(|name| {
+            let function = self.module.get_function(name);
+            let function = function.unwrap_or_else(|| panic!("undeclared function `{name}`"));
+            BasicValueEnum::from(function.as_global_value().as_pointer_value())
+        }));
+        let table = self.context.const_struct(&words, false);
+        let global = self.module.add_global(table.get_type(), None, "vtable");
+        global.set_initializer(&table);
+        global.set_constant(true);
+        global.set_linkage(Linkage::Private);
+        global.as_pointer_value().into()
     }
 
     /// The environment of a function item: a constant that is never counted.
@@ -1487,6 +1620,10 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             (Type::Struct(name, args), None) => {
                 let layout = self.layouts.struct_layout(name, args);
                 let address = self.entry_alloca(frame.entry, layout.size, layout.align);
+                if fields.is_empty() && layout.size > 0 {
+                    let size = self.int(layout.size as i64);
+                    self.builder.build_memset(address, 1, self.i8().const_zero(), size).expect("memset");
+                }
                 for ((declared, offset), field) in self.layouts.struct_fields(name, args).into_iter().zip(fields) {
                     let mut field_ty = self.operand_ty(frame, field);
                     if matches!(field_ty, Type::Unit) {
@@ -1533,8 +1670,29 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 }
                 address.into()
             }
+            (Type::Array(args), None) => self.array(frame, ty, &args[0], fields).into(),
             _ => panic!("aggregate codegen is not implemented yet: {ty:?} / {variant:?}"),
         }
+    }
+
+    /// An array of `ty` whose first elements are `fields` and whose others are
+    /// zero bytes.
+    fn array(&self, frame: &Frame<'ctx, '_>, ty: &Type, elem: &Type, fields: &[Operand]) -> PointerValue<'ctx> {
+        let (size, align) = self.layouts.size_align(ty);
+        let address = self.entry_alloca(frame.entry, size, align);
+        if (fields.len() as u64) < paco_mir::arrays::elements(ty) {
+            self.builder.build_memset(address, 1, self.i8().const_zero(), self.int(size as i64)).expect("memset");
+        }
+        let stride = element_size(elem, self.layouts) as i64;
+        for (index, field) in fields.iter().enumerate() {
+            let field_ty = self.operand_ty(frame, field);
+            if matches!(field_ty, Type::Unit) {
+                continue;
+            }
+            let value = self.owned_operand(frame, field);
+            self.store_field(value, &field_ty, address, index as i64 * stride);
+        }
+        address
     }
 
     fn mark_live(&self, ty: &Type, address: PointerValue<'ctx>) {
@@ -1948,7 +2106,17 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 }
                 builder.build_unconditional_branch(frame.blocks[block_index(*resume)]).expect("br");
             }
-            Terminator::CallIndirect { callee, args, destination, resume } => {
+            Terminator::CallIndirect { callee, args, destination, resume, c_signature }
+                if let Some((params, ret)) = c_signature.as_deref()
+                    && let Some(abi) = self.c_abi(params, ret) =>
+            {
+                let callee =
+                    Callee::Pointer(self.c_fn_type(&abi, params, ret), self.as_ptr(self.operand(frame, callee)));
+                let values: Vec<_> = args.iter().map(|arg| self.operand(frame, arg)).collect();
+                self.call_c(frame, callee, &abi, (params, &values), destination.as_ref());
+                builder.build_unconditional_branch(frame.blocks[block_index(*resume)]).expect("br");
+            }
+            Terminator::CallIndirect { callee, args, destination, resume, .. } => {
                 let callee = self.as_ptr(self.operand(frame, callee));
                 let result_ty = destination.as_ref().map(|place| self.place_ty(frame, place));
                 let mut values: Vec<BasicValueEnum<'ctx>> = Vec::with_capacity(args.len() + 1);
@@ -1958,7 +2126,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                     let (size, align) = self.size_align(result_ty);
                     values.push(self.entry_alloca(frame.entry, size, align).into());
                 }
-                for (index, arg) in args.iter().enumerate() {
+                for (index, arg) in self.passed(frame, args) {
                     values.push(if index == 0 { self.operand(frame, arg) } else { self.owned_operand(frame, arg) });
                 }
                 let param_tys: Vec<_> = values.iter().map(|value| value.get_type()).collect();
@@ -1982,7 +2150,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                         let (size, _) = self.size_align(return_ty);
                         self.memcpy(sret, self.as_ptr(value), size);
                         self.drop_all_owned(frame);
-                        builder.build_return(Some(&sret)).expect("ret");
+                        self.return_aggregate(frame, sret);
                     }
                     (Some(ty), operand) => {
                         let value = self.coerce(self.owned_operand(frame, operand), ty);
@@ -1995,15 +2163,22 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                     }
                 }
             }
+            Terminator::Yield { value, resume } => self.yield_item(frame, value, *resume),
             Terminator::Unreachable => self.trap(),
         }
     }
 
     /// A call to a function this module declares, by name.
+    /// The arguments a call passes: a `()` has no place in a signature.
+    fn passed<'o>(&self, frame: &Frame<'ctx, '_>, args: &'o [Operand]) -> impl Iterator<Item = (usize, &'o Operand)> {
+        args.iter().enumerate().filter(|(_, arg)| self.llvm_ty(&self.operand_ty(frame, arg)).is_some())
+    }
+
     fn direct_call(&self, frame: &Frame<'ctx, '_>, name: &str, args: &[Operand], destination: Option<&Place>) {
         let function = self.module.get_function(name).unwrap_or_else(|| panic!("undeclared function `{name}`"));
         let mut values = Vec::with_capacity(args.len() + 1);
-        if let Some(place) = destination {
+        let c_abi = self.c_abis.get(name);
+        if let (Some(place), None) = (destination, c_abi) {
             let result_ty = self.place_ty(frame, place);
             if self.is_real_aggregate(&result_ty) {
                 let (size, align) = self.size_align(&result_ty);
@@ -2011,7 +2186,7 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             }
         }
         let params = self.params.get(name);
-        for (index, arg) in args.iter().enumerate() {
+        for (index, arg) in self.passed(frame, args) {
             let param_ty = params.and_then(|params| params.get(index));
             let auto_ref = matches!(param_ty, Some(Type::Borrow { .. }))
                 && !matches!(self.operand_ty(frame, arg), Type::Borrow { .. });
@@ -2020,6 +2195,11 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             } else {
                 self.operand(frame, arg)
             });
+        }
+        if let Some(abi) = c_abi {
+            let types: Vec<Type> = args.iter().map(|arg| self.operand_ty(frame, arg)).collect();
+            self.call_c(frame, Callee::Function(function), abi, (&types, &values), destination);
+            return;
         }
         let result = self.call(function, &values);
         self.check_unwinding();
@@ -2117,9 +2297,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         if name == BOX_NEW {
             let ty = self.operand_ty(frame, &args[0]);
             let size = self.value_size(&ty).max(1) as i64;
-            let address = self
-                .call_runtime("paco_calloc", &[self.int(1).into(), self.int(size).into()], Some(self.i64().into()))
-                .expect("paco_calloc");
+            let align = self.layouts.align_of(&ty);
+            let address = self.zeroed(self.int(1).into(), size, align, 0);
             if ty != Type::Unit {
                 let value = self.owned_operand(frame, &args[0]);
                 self.store_field(value, &ty, self.as_ptr(address), 0);
@@ -2152,13 +2331,14 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             | "string_hash"
             | "rt_monotonic_ns"
             | "rt_wall_ns"
+            | "rt_scope_open"
             | "rt_tcp_port"
             | "rt_os_error_kind"
             | "rt_process_replace" => {
                 let next = self.call_runtime(&runtime_name, &values, Some(self.i64().into())).expect("i64");
                 self.write_place(frame, destination(), next);
             }
-            "bytes_write_string" | "rt_path_is_absolute" => {
+            "bytes_write_string" | "rt_path_is_absolute" | "rt_cancelled" => {
                 let written = self.call_runtime(&runtime_name, &values, Some(self.i8().into())).expect("i8");
                 self.write_place(frame, destination(), written);
             }
@@ -2177,14 +2357,25 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
             }
             "string_char_at" | "string_byte_at" | "string_slice_utf8" | "string_from_bytes" | "string_parse_float"
             | "rt_tcp_listen" | "rt_tcp_connect" | "rt_tcp_accept" | "rt_tcp_read" | "rt_tcp_read_string"
-            | "rt_tcp_write" | "rt_process_run" | "rt_env_var" | "rt_env_current_dir" | "rt_env_current_exe"
-            | "rt_path_part" => {
+            | "rt_tcp_write" | "rt_tls_start" | "rt_process_run" | "rt_env_var" | "rt_env_current_dir"
+            | "rt_env_current_exe" | "rt_path_part" | "rt_scope_wait" => {
                 self.enum_builtin(frame, &runtime_name, values, destination());
             }
             _ if name.starts_with("rt_fs_") => {
                 self.enum_builtin(frame, &runtime_name, values, destination());
             }
-            "stderr_write" | "slice_sort" | "rt_sleep_ns" | "rt_exit" => {
+            "stderr_write"
+            | "slice_sort"
+            | "rt_sleep_ns"
+            | "rt_scope_select"
+            | "rt_scope_limit"
+            | "rt_scope_deadline"
+            | "rt_scope_cancel"
+            | "rt_scope_close"
+            | "rt_exit"
+            | "rt_tcp_stop_listening"
+            | "rt_tcp_set_deadline"
+            | "rt_tcp_close" => {
                 self.call_runtime(&runtime_name, &values, None);
             }
             _ => {
@@ -2245,35 +2436,99 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
-    fn lock_cell(&self, frame: &Frame<'ctx, '_>, cell: PointerValue<'ctx>) {
+    /// One compare-and-swap on the lock word at `lock`: whether it was `from`.
+    fn exchange(&self, lock: PointerValue<'ctx>, from: IntValue<'ctx>, to: IntValue<'ctx>) -> IntValue<'ctx> {
+        let ordering = AtomicOrdering::SequentiallyConsistent;
+        let exchange = self.builder.build_cmpxchg(lock, from, to, ordering, ordering).expect("cmpxchg");
+        self.builder.build_extract_value(exchange, 1, "").expect("success").into_int_value()
+    }
+
+    fn atomic_load(&self, address: PointerValue<'ctx>) -> IntValue<'ctx> {
+        let load = self.builder.build_load(self.i64(), address, "").expect("load");
+        let instruction = load.as_instruction_value().expect("load instruction");
+        instruction.set_alignment(8).expect("alignment");
+        instruction.set_atomic_ordering(AtomicOrdering::SequentiallyConsistent).expect("atomic");
+        load.into_int_value()
+    }
+
+    /// Adds `delta` to the readers of the lock word at `lock`: whether it could.
+    /// It goes to `contended` when the word has anything but readers.
+    fn change_readers(
+        &self,
+        frame: &Frame<'ctx, '_>,
+        lock: PointerValue<'ctx>,
+        delta: i64,
+        contended: BasicBlock<'ctx>,
+    ) -> IntValue<'ctx> {
+        let state = self.atomic_load(lock);
+        let only_readers =
+            self.builder.build_int_compare(IntPredicate::ULT, state, self.int(CELL_WRITER), "").expect("icmp");
+        let exchange = self.block(frame.function);
+        self.branch_if(only_readers, exchange, contended);
+        self.builder.position_at_end(exchange);
+        let next = self.builder.build_int_add(state, self.int(delta), "").expect("add");
+        self.exchange(lock, state, next)
+    }
+
+    /// Takes the lock of a `Mutex` or an `RwLock`, in the runtime unless it is
+    /// free. Returns whether the cell is poisoned.
+    fn lock_cell(&self, frame: &Frame<'ctx, '_>, cell: PointerValue<'ctx>, exclusive: bool) -> BasicValueEnum<'ctx> {
         let lock = self.offset(cell, i64::from(CELL_LOCK_OFFSET));
-        let spin = self.block(frame.function);
+        let contended = self.block(frame.function);
         let acquired = self.block(frame.function);
-        self.builder.build_unconditional_branch(spin).expect("br");
-        self.builder.position_at_end(spin);
-        let exchange = self
-            .builder
-            .build_cmpxchg(
-                lock,
-                self.int(0),
-                self.int(1),
-                AtomicOrdering::SequentiallyConsistent,
-                AtomicOrdering::SequentiallyConsistent,
-            )
-            .expect("cmpxchg");
-        let success = self.builder.build_extract_value(exchange, 1, "").expect("success").into_int_value();
-        self.builder.build_conditional_branch(success, acquired, spin).expect("br");
+        let taken = if exclusive {
+            self.exchange(lock, self.int(0), self.int(CELL_WRITER))
+        } else {
+            self.change_readers(frame, lock, 1, contended)
+        };
+        let uncontended = self.builder.get_insert_block().expect("a block");
+        self.branch_if(taken, acquired, contended);
+        self.builder.position_at_end(contended);
+        let access = self.int(i64::from(exclusive));
+        let answer =
+            self.call_runtime(CELL_LOCK, &[lock.into(), access.into()], Some(self.i64().into())).expect("a result");
+        self.builder.build_unconditional_branch(acquired).expect("br");
         self.builder.position_at_end(acquired);
+        let poisoned = self.builder.build_phi(self.i64(), "").expect("phi");
+        poisoned.add_incoming(&[(&self.int(0), uncontended), (&answer, contended)]);
+        poisoned.as_basic_value()
     }
 
-    pub(crate) fn unlock_cell(&self, cell: PointerValue<'ctx>) {
+    /// Gives back the lock of a `Mutex` or an `RwLock`, in the runtime when
+    /// tasks wait for it or it is poisoned.
+    fn unlock_cell(&self, frame: &Frame<'ctx, '_>, cell: PointerValue<'ctx>, unlock: CellUnlock) {
         let lock = self.offset(cell, i64::from(CELL_LOCK_OFFSET));
-        let store = self.builder.build_store(lock, self.int(0)).expect("store");
-        store.set_alignment(8).expect("alignment");
-        store.set_atomic_ordering(AtomicOrdering::SequentiallyConsistent).expect("atomic");
+        let contended = self.block(frame.function);
+        let released = self.block(frame.function);
+        let given_back = if unlock == CellUnlock::Shared {
+            self.change_readers(frame, lock, -1, contended)
+        } else {
+            self.exchange(lock, self.int(CELL_WRITER), self.int(0))
+        };
+        self.branch_if(given_back, released, contended);
+        self.builder.position_at_end(contended);
+        self.call_unlock(cell, unlock);
+        self.builder.build_unconditional_branch(released).expect("br");
+        self.builder.position_at_end(released);
     }
 
-    pub(crate) fn atomic_add(&self, address: PointerValue<'ctx>, delta: i64) -> IntValue<'ctx> {
+    pub(crate) fn call_unlock(&self, cell: PointerValue<'ctx>, unlock: CellUnlock) {
+        let lock = self.offset(cell, i64::from(CELL_LOCK_OFFSET));
+        self.call_runtime(CELL_UNLOCK, &[lock.into(), self.int(unlock as i64).into()], None);
+    }
+
+    /// Adds `delta` to the count at `address` and returns what it was.
+    pub(crate) fn add_to_count(&self, address: PointerValue<'ctx>, delta: i64, atomic: bool) -> IntValue<'ctx> {
+        if atomic {
+            return self.atomic_add(address, delta);
+        }
+        let count = self.load(self.i64().into(), address, 0).into_int_value();
+        let next = self.builder.build_int_add(count, self.int(delta), "").expect("add");
+        self.store(address, 0, next.into());
+        count
+    }
+
+    fn atomic_add(&self, address: PointerValue<'ctx>, delta: i64) -> IntValue<'ctx> {
         self.builder
             .build_atomicrmw(AtomicRMWBinOp::Add, address, self.int(delta), AtomicOrdering::SequentiallyConsistent)
             .expect("atomicrmw")
@@ -2283,9 +2538,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         if op == "new" {
             let ty = self.operand_ty(frame, &args[0]);
             let size = i64::from(CELL_VALUE_OFFSET) + self.value_size(&ty) as i64;
-            let cell = self
-                .call_runtime("paco_calloc", &[self.int(1).into(), self.int(size).into()], Some(self.i64().into()))
-                .expect("paco_calloc");
+            let align = self.layouts.align_of(&ty);
+            let cell = self.zeroed(self.int(1).into(), size, align, i64::from(CELL_VALUE_OFFSET));
             let cell = self.as_ptr(cell);
             self.store(cell, i64::from(CELL_COUNT_OFFSET), self.int(1).into());
             if ty != Type::Unit {
@@ -2316,15 +2570,21 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 self.write_place(frame, place, value);
             }
             "clone" => {
-                self.atomic_add(cell, 1);
+                let ty = self.operand_ty(frame, &args[0]);
+                self.add_to_count(cell, 1, crosses_tasks(&ty));
                 self.write_place(frame, destination.expect("`clone` returns a value"), cell.into());
             }
             "strong_count" => {
-                let load = self.builder.build_load(self.i64(), cell, "").expect("load");
-                let instruction = load.as_instruction_value().expect("load instruction");
-                instruction.set_alignment(8).expect("alignment");
-                instruction.set_atomic_ordering(AtomicOrdering::SequentiallyConsistent).expect("atomic");
-                self.write_place(frame, destination.expect("`strong_count` returns a value"), load);
+                let count = self.atomic_load(cell);
+                self.write_place(frame, destination.expect("`strong_count` returns a value"), count.into());
+            }
+            "is_poisoned" => {
+                let state = self.atomic_load(self.offset(cell, i64::from(CELL_LOCK_OFFSET)));
+                let bit = self.int(1 << CELL_POISONED_BIT);
+                let bit = self.builder.build_and(state, bit, "").expect("and");
+                let poisoned = self.builder.build_int_compare(IntPredicate::NE, bit, self.int(0), "").expect("icmp");
+                let poisoned = self.builder.build_int_z_extend(poisoned, self.i8(), "").expect("zext");
+                self.write_place(frame, destination.expect("`is_poisoned` returns a value"), poisoned.into());
             }
             other => panic!("unknown shared-cell operation `{other}`"),
         }
@@ -2345,8 +2605,12 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
     fn access_cell(&self, frame: &Frame<'ctx, '_>, op: &str, args: &[Operand], destination: Option<&Place>) {
         let cell = self.as_ptr(self.operand(frame, &args[0]));
         match op {
-            "lock" => self.lock_cell(frame, cell),
-            "unlock" => self.unlock_cell(cell),
+            "lock_shared" | "lock_exclusive" => {
+                let poisoned = self.lock_cell(frame, cell, op == "lock_exclusive");
+                if let Some(place) = destination {
+                    self.write_place(frame, place, poisoned);
+                }
+            }
             "guard" => self.write_place(frame, destination.expect("`guard` returns a value"), cell.into()),
             "value" => {
                 let value = self.offset(cell, i64::from(CELL_VALUE_OFFSET));
@@ -2360,7 +2624,10 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
                 self.store_field(value, &ty, cell, i64::from(CELL_VALUE_OFFSET));
                 self.write_place(frame, place, old);
             }
-            other => panic!("unknown shared-cell operation `{other}`"),
+            other => match CellUnlock::named(other) {
+                Some(unlock) => self.unlock_cell(frame, cell, unlock),
+                None => panic!("unknown shared-cell operation `{other}`"),
+            },
         }
     }
 
@@ -2372,6 +2639,24 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         }
     }
 
+    /// A zeroed heap block of `count * size` bytes whose byte `offset` is
+    /// aligned for a value of alignment `align`.
+    pub(crate) fn zeroed(
+        &self,
+        count: BasicValueEnum<'ctx>,
+        size: i64,
+        align: u64,
+        offset: i64,
+    ) -> BasicValueEnum<'ctx> {
+        let size = self.int(size).into();
+        let i64_ty = Some(self.i64().into());
+        if align <= ALLOCATOR_ALIGN {
+            return self.call_runtime("paco_calloc", &[count, size], i64_ty).expect("paco_calloc");
+        }
+        let args = [count, size, self.int(align as i64).into(), self.int(offset).into()];
+        self.call_runtime("paco_calloc_aligned", &args, i64_ty).expect("paco_calloc_aligned")
+    }
+
     fn slice_of_zeros(&self, frame: &Frame<'ctx, '_>, args: &[Operand], destination: &Place) {
         let elem_ty = slice_elem_of(&self.place_ty(frame, destination));
         let size = element_size(&elem_ty, self.layouts);
@@ -2380,9 +2665,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
         let negative =
             self.builder.build_int_compare(IntPredicate::SLT, len.into_int_value(), self.int(0), "").expect("icmp");
         self.panic_if(frame.function, negative, "negative slice length");
-        let data = self
-            .call_runtime("paco_calloc", &[len, self.int(size as i64).into()], Some(self.i64().into()))
-            .expect("paco_calloc");
+        let align = self.layouts.align_of(&elem_ty);
+        let data = self.zeroed(len, size as i64, align, 0);
         let descriptor = self.entry_alloca(frame.entry, 16, 8);
         self.store(descriptor, i64::from(SLICE_DATA_OFFSET), self.as_ptr(data).into());
         self.store(descriptor, i64::from(SLICE_LEN_OFFSET), len);
@@ -2406,7 +2690,8 @@ impl<'ctx, 'm, 'a> Generator<'ctx, 'm, 'a> {
     fn slice_take(&self, frame: &Frame<'ctx, '_>, args: &[Operand], destination: &Place) {
         let elem_ty = slice_elem_of(&self.operand_ty(frame, &args[0]));
         let base = self.as_ptr(self.operand(frame, &args[0]));
-        let address = self.slice_element_address(frame, base, &args[1], &elem_ty);
+        let view = self.elements_at(base, &self.operand_ty(frame, &args[0]));
+        let address = self.element_address(frame, view, &args[1], &elem_ty);
         if let Some(value) = self.take_at(frame, address, &elem_ty) {
             self.write_place(frame, destination, value);
         }
@@ -2452,6 +2737,7 @@ fn strip_borrow(ty: &Type) -> &Type {
 fn slice_elem_of(ty: &Type) -> Type {
     match ty {
         Type::Slice(elem) => elem.as_ref().clone(),
+        Type::Array(args) => args[0].clone(),
         Type::Borrow { ty, .. } => slice_elem_of(ty),
         other => panic!("expected a slice type, found {other:?}"),
     }
@@ -2473,7 +2759,7 @@ fn enum_name_of(ty: &Type) -> (String, Vec<Type>) {
     }
 }
 
-fn block_index(id: BasicBlockId) -> usize {
+pub(crate) fn block_index(id: BasicBlockId) -> usize {
     id.0 as usize
 }
 
@@ -2495,9 +2781,9 @@ fn body_strings(body: &Body) -> Vec<String> {
             }
         }
         match &block.terminator {
-            Terminator::SwitchInt { discriminant: operand, .. } | Terminator::Return(operand) => {
-                operand_strings(operand, &mut out)
-            }
+            Terminator::SwitchInt { discriminant: operand, .. }
+            | Terminator::Return(operand)
+            | Terminator::Yield { value: operand, .. } => operand_strings(operand, &mut out),
             Terminator::Call { args, destination, .. } => {
                 args.iter().for_each(|arg| operand_strings(arg, &mut out));
                 if let Some(place) = destination {
@@ -2547,7 +2833,7 @@ fn rvalue_strings(rvalue: &Rvalue, out: &mut Vec<String>) {
             operand_strings(left, out);
             operand_strings(right, out);
         }
-        Rvalue::Aggregate { fields, .. } | Rvalue::Math(_, fields) => {
+        Rvalue::Aggregate { fields, .. } | Rvalue::Math(_, fields) | Rvalue::Generator { args: fields, .. } => {
             fields.iter().for_each(|field| operand_strings(field, out))
         }
         Rvalue::Clone(place) | Rvalue::Ref { place, .. } | Rvalue::Discriminant(place) | Rvalue::SliceLen(place) => {

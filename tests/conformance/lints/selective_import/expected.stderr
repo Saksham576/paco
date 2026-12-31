@@ -1,0 +1,1 @@
+error[PACO-E0112] input.paco:1:17: imports bind whole modules: write `use a;` and call `a::b`

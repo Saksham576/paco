@@ -1,0 +1,16 @@
+struct S { n: i64, m: i64 }
+struct Empty {}
+enum E { V }
+
+#[repr(C)]
+union U { a: i64, b: f64 }
+
+const A: i64 = 1;
+
+fn main() {
+    let s = S(1, 2);
+    Empty();
+    E(1);
+    U(1);
+    A(1);
+}

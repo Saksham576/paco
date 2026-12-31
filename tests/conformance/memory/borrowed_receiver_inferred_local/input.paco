@@ -40,9 +40,9 @@ fn from_generic() {
     let other = maybe_word().unwrap();
     print(other.len());
     show(&other);
-    let prefix = word.get(0, 3).unwrap();
+    let prefix = word.get(0..3).unwrap();
     print(prefix.len());
-    show(&prefix);
+    show(prefix);
 }
 
 fn from_vec_get() {

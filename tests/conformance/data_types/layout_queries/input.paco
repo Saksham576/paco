@@ -1,0 +1,88 @@
+module main;
+
+#[repr(C, align(64))]
+struct Line {
+    a: u8,
+}
+
+#[repr(C, packed)]
+struct Header {
+    tag: u8,
+    len: u32,
+}
+
+const HEADER_SIZE: i64 = size_of<Header>();
+const TWO_LINES: i64 = 2 * size_of<Line>();
+
+#[repr(packed)]
+struct Record { kind: u8, name: string, sizes: Vec<i64>, rest: u16 }
+
+#[repr(align(32))]
+enum Shape { Dot, Circle(f64), Wide(Line) }
+
+#[repr(align(16))]
+enum Level { Low, High }
+
+#[repr(align(2))]
+struct NotLowered { a: i64 }
+
+struct Outer { a: u8, line: Line }
+
+#[repr(align(32))]
+struct Owner {
+    a: u8,
+
+    fn drop(&mut self) { print("dropped"); }
+}
+
+struct Pair<A, B> { a: A, b: B }
+
+fn stride<T>() -> i64 { size_of<T>() + align_of<T>() }
+
+fn area(shape: Shape) -> f64 {
+    match shape {
+        Shape::Dot => 0.0,
+        Shape::Circle(r) => r * r,
+        Shape::Wide(line) => line.a as f64,
+    }
+}
+
+fn main() {
+    print(size_of<Line>());
+    print(align_of<Line>());
+    print(HEADER_SIZE);
+    print(offset_of<Header>(len));
+    let h = Header { tag: 1, len: 4 };
+    print(h.len);
+
+    print(TWO_LINES);
+    print(comptime { size_of<Header>() * 3 });
+    print(stride<Header>());
+    print(stride<Pair<u8, Line>>());
+    print(offset_of<Pair<u8, Line>>(a));
+    let len = 100;
+    print(offset_of<Header>(len) + len);
+    print(size_of<Shape>());
+    print(align_of<Shape>());
+    print(size_of<Level>());
+    print(align_of<NotLowered>());
+    print(align_of<Outer>());
+    print(size_of<(u8, u32)>());
+    print(size_of<string>());
+
+    let mut record = Record { kind: 1, name: "a" + "b", sizes: Vec::new(), rest: 65535 };
+    record.name = record.name + "c";
+    record.rest = record.rest - 1;
+    let mut sizes = Vec::new();
+    sizes.push(7);
+    record.sizes = sizes;
+    print(size_of<Record>() - size_of<Vec<i64>>());
+    print(record.rest);
+    let Record { name, sizes, .. } = record;
+    print(name);
+    print(sizes[0]);
+
+    print(area(Shape::Circle(3.0)) + area(Shape::Wide(Line { a: 5 })) + area(Shape::Dot));
+    let _owner = Owner { a: 1 };
+    print(size_of<Owner>());
+}

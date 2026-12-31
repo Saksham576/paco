@@ -1,0 +1,2 @@
+error[PACO-E0376] input.paco:4:1: the union `Many` cannot derive a trait
+  note: a union is always `Copy`, and satisfies no other trait

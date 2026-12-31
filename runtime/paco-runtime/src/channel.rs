@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::scheduler::{Runtime, SchedulerShared};
+use crate::scope::check_cancelled;
 use crate::sync::Notify;
 
 struct Inner<T> {
@@ -37,9 +38,10 @@ pub struct SendError<T>(pub T);
 pub struct RecvError;
 
 pub fn channel<T>(runtime: &Runtime, capacity: usize) -> (Sender<T>, Receiver<T>) {
+    assert!(capacity > 0, "a channel holds at least one value");
     let inner = Arc::new(Inner {
         queue: Mutex::new(VecDeque::new()),
-        capacity: capacity.max(1),
+        capacity,
         send_waiters: Mutex::new(Vec::new()),
         recv_waiters: Mutex::new(Vec::new()),
         closed: AtomicBool::new(false),
@@ -51,6 +53,9 @@ pub fn channel<T>(runtime: &Runtime, capacity: usize) -> (Sender<T>, Receiver<T>
 
 impl<T> Sender<T> {
     pub fn send(&self, value: T) -> Result<(), SendError<T>> {
+        if check_cancelled() {
+            return Err(SendError(value));
+        }
         loop {
             if self.inner.closed.load(Ordering::Acquire) {
                 return Err(SendError(value));
@@ -74,7 +79,10 @@ impl<T> Sender<T> {
                     .push(notify.clone());
                 notify
             };
-            notify.park();
+            if let Err(cancelled) = notify.park() {
+                cancelled.unwind();
+                return Err(SendError(value));
+            }
         }
     }
 
@@ -103,6 +111,9 @@ impl<T> Drop for Sender<T> {
 
 impl<T> Receiver<T> {
     pub fn recv(&self) -> Result<T, RecvError> {
+        if check_cancelled() {
+            return Err(RecvError);
+        }
         loop {
             let notify = {
                 let mut queue = self.inner.queue.lock().expect("channel queue lock is never held across a panic");
@@ -122,7 +133,10 @@ impl<T> Receiver<T> {
                     .push(notify.clone());
                 notify
             };
-            notify.park();
+            if let Err(cancelled) = notify.park() {
+                cancelled.unwind();
+                return Err(RecvError);
+            }
         }
     }
 

@@ -1,0 +1,27 @@
+module main;
+
+fn dropped() {
+    let kept = loop {
+        let text = "a" + "b";
+        break &text;
+    };
+    print(kept);
+}
+
+fn moved() {
+    let text = "a" + "b";
+    let kept = loop {
+        break &text;
+    };
+    let taken = text;
+    print(kept);
+}
+
+fn returned() -> &string {
+    let text = "a" + "b";
+    loop {
+        break &text;
+    }
+}
+
+fn main() {}

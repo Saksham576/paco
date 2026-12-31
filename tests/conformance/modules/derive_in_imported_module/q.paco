@@ -1,0 +1,18 @@
+module q;
+
+use shapes;
+
+#[derive(Display, Clone, Eq, Hash)]
+pub struct Point { pub y: i64 }
+
+#[derive(Display, Clone, Eq)]
+pub enum Node {
+    Leaf,
+    At(Point),
+    Square(shapes::Square),
+}
+
+#[derive(Display, Clone)]
+pub struct Pair<T> { pub a: T, pub b: Point }
+
+pub fn show(p: &Point) -> string { p.display() }

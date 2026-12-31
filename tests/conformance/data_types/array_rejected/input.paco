@@ -1,0 +1,24 @@
+struct Q { x: i64 }
+
+fn owned(xs: []i64) -> i64 { xs[0] }
+
+fn same<const N: i64>(a: [i64; N], b: [i64; N]) -> i64 { N }
+
+fn main() {
+    let a = [1, 2, 3];
+    print(a[3]);
+    print(a[-1]);
+    let joined = ["a" + "b"; 3];
+    let short: [i64; 3] = [1, 2];
+    let mixed: [i64; 2] = [1, "x"];
+    print(owned(a));
+    print(a.nope());
+    let n = 3;
+    let run_time = [0; n];
+    let negative: [i64; -1] = [];
+    print(same([1], [1, 2]));
+    print(a == [1, 2]);
+    print([Q { x: 1 }]);
+    let empty = [];
+    a[0] = 4;
+}

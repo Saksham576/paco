@@ -1,0 +1,5 @@
+use stdlib::autodiff;
+
+#[differentiable]
+fn f(x: f64) -> f64 { let a = [x, x * 2.0]; a[0] * a[1] }
+fn main() { let (v, g) = autodiff::grad(f, 3.0); print(g); }

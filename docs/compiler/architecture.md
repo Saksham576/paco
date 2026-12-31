@@ -69,8 +69,8 @@ The codebase has three layers; the architecture only governs the first two.
 | Layer    | Language  | Repository path | Responsibility                              |
 |----------|-----------|-----------------|---------------------------------------------|
 | Compiler | Rust      | `compiler/`     | Translate `.paco` to a native binary.       |
-| Runtime  | Rust + asm| `runtime/`      | M:N scheduler, channels, growable stacks.   |
-| Stdlib   | Paco      | `stdlib/`       | `core`, `collections`, `io`, `math`.        |
+| Runtime  | Rust + asm| `runtime/`      | M:N scheduler, channels, fixed-size stacks. |
+| Stdlib   | Paco      | `stdlib/`       | `core`, `collections`, `io`, `net`.         |
 
 The compiler links the runtime into every emitted binary (§17). The stdlib is
 compiled by the compiler like any other Paco package; it has no privileged path
@@ -291,7 +291,7 @@ The HIR is structurally similar to the AST but with four differences:
    functions, resolved through the type's namespace.
 4. **Attributes are interpreted.** `#[derive(...)]` expands into trait
    satisfactions to check; `#[test]`, `#[bench]`, `#[should_panic]` are recorded for
-   the test harness; `#[allow(lint_code)]` annotates the surrounding scope.
+   the test harness; `#[allow(name)]` silences a lint in the item it is on.
 
 The HIR is where the borrow checker (§12) does its work. Keeping lexical
 structure intact in HIR — rather than lowering straight to MIR — matters because
@@ -588,6 +588,20 @@ code generation, `paco_mir::share_exits` merges the exits of a function that has
 many values to drop: they jump to one `Return` through the `drop`s they have in
 common, in the same order.
 
+### 13.2.1 Generators
+
+An `iter fn` lowers to two bodies. The function itself allocates the generator's block and
+moves the arguments into it (`Rvalue::Generator`). The resume function,
+`resume(block, item) -> bool`, is the body: it jumps to where the last `yield` stopped,
+writes the next item to `item` and returns whether there was one. With a null `item` it
+drops what the block holds instead, which is how a generator is dropped.
+
+`paco_mir::generator` lays out the block for both backends and the evaluator: the resume
+function's address, the state, a byte for each kept local that owns something, and the
+locals that are live or borrowed across a `yield`. The other locals stay in registers and
+in the frame. `paco_syntax::generators` decides from the body whether the generator is
+lending.
+
 ### 13.3 Layout decisions
 
 - **Sized only.** All MIR locals have statically known sizes. Unsized values
@@ -824,12 +838,22 @@ distribution file `PACO-E0805`. The native libraries Rust's standard
 library needs on each target are checked against these lines by
 `paco-link/tests/native_static_libs.rs`.
 
+**Symbols.** `LinkRequest::strip` says what the linker leaves out. A release
+build passes `Strip::All` (`--strip-all` for ELF, `-S -x` for Mach-O), and with
+`--symbols` `Strip::Debug` (`--strip-debug`, `-S`), which still drops the runtime's
+debug information. Debug builds pass `Strip::None`, because panic traces read the
+tables, and `PACO_SANITIZE` builds ignore it, because the reports read them. PE has no names in the
+executable. Mach-O keeps the exported names, which `-x` doesn't cover. On x86-64
+Linux a one-line release program went from 5,253,864 to 878,872 bytes.
+
 **Targets.** `--target <arch>-unknown-linux` (and the default, the host's
 architecture) is completed to `-musl` or `-gnu` by the link mode; an
 explicit `-musl`/`-gnu` suffix selects the mode. Both code generators
 receive the completed triple. `x86_64` and `aarch64` are supported from
 either host; cross-compiled programs are tested under `qemu-<arch>` when it
-is installed (`paco_test_harness::run_for_target`). Every compiled
+is installed (`paco_test_harness::run_for_target`). A program that starts
+another one of its architecture also needs qemu registered with the kernel
+(`qemu-user-binfmt` on Debian and Ubuntu). Every compiled
 conformance program printed the same output on `aarch64` (static, both
 backends, debug and release, under qemu 10.0) as on `x86_64` when checked
 on 2026-09-24, so no case has a per-target expectation.
@@ -870,10 +894,10 @@ Debian headers fetched by `scripts/fetch-sysroot.sh`).
 **Runtime.** The runtime is Rust only (`runtime/paco-runtime-ffi`); no C
 source is compiled when a program is built. Besides the concurrency
 entry points (`paco_rt_spawn`, `paco_rt_join`, `paco_rt_channel`,
-`paco_rt_send`, `paco_rt_recv`, generators and handle retain/release), it
+`paco_rt_send`, `paco_rt_recv`, `paco_rt_scope_*` and handle retain/release), it
 exports the print, string, float-conversion and file helpers and the
-process entry: `paco_rt_main` starts the scheduler, calls `__paco_entry`
-and returns its result as the exit code when the `__paco_entry_returns_value`
+process entry: `paco_rt_main` starts the scheduler, calls `__paco_entry`,
+waits for the tasks still running and returns its result as the exit code when the `__paco_entry_returns_value`
 byte the code generators emit is 1. stdout goes through one buffered writer
 flushed at exit and before every stderr write. Float printing and
 `float_to_string` take the value widened to `f64` plus a format code (0–3 the
@@ -985,9 +1009,11 @@ deterministic output across runs — important for golden tests (§19).
 ### 17.1 Codes and the lint catalogue
 
 Every diagnostic carries a stable code. Errors use `PACO-Exxxx`; named warnings
-use `PACO-Lxxxx` (`PACO-L0003` for a blocking call on a worker today). Lint
-suppression with `#[allow(...)]` is specified but not implemented yet (#310);
-no emitted diagnostic can currently be silenced.
+use `PACO-Lxxxx` and have a name, which `#[allow(name)]` takes (spec §13, "Lints").
+`paco-types` runs the lints on a module without errors, in `lints.rs`, and drops
+those an `#[allow]` covers before anyone sees them. The `Reporter` ignores the
+lints of the standard library's and other projects' files when a program imports
+them.
 
 ### 17.2 Suggestions
 
@@ -1022,6 +1048,7 @@ program's.
 | `test --bench` | `test`: `name`, `status`, `ns_per_iter`, `iterations` | `passed`, `failed` |
 | `fmt` | `format`: `file`, `changed`, and `formatted` without `--write` | |
 | `explain` | `explain`: `code`, `message_template`, `severity`, `explanation`, `cause`, `fix`, `spec_ref`, `status` | |
+| `guide` | `guide`: `topic`, `text`, and for the overview `topics`, each with `name` and `summary` | |
 | `shapes` | `shape`: `file`, `line`, `name`, `ty`, `names` | |
 | `get`, `mod tidy` | `dependency`: `module`, `version`, `action` | |
 | `fix` | `fixed`: `file` | |
@@ -1044,7 +1071,8 @@ A diagnostic:
 It is one line in the output. Lines and columns start at 1 and columns count
 bytes; `start` and `end` are byte offsets. Applying a fix's edits to the
 unchanged source yields the repaired program. `applicability` is always `review`
-until #285.
+until #285. A lint has one more field, `"lint":"unhandled_result"`, the name
+`#[allow]` takes.
 
 Adding a field or a `type` is compatible, so a reader skips what it doesn't know.
 Removing or renaming a field, or changing what one means, raises `schema`.
@@ -1172,8 +1200,31 @@ The compiler ships four test bucket kinds, all run by `cargo test`:
    compares the `comptime` evaluator (§14) with compiled code over the
    comptime subset (`tests/conformance/comptime/`).
 
-Property and fuzz testing are not set up yet. The intended parser invariant is
-"no input crashes the compiler"; the intended borrow checker invariant is "if
+The compiler is fuzzed with `cargo-fuzz`, under one invariant: for any input it
+succeeds or reports diagnostics, and never panics, hangs (more than 10 seconds),
+takes more than 2 GiB or overflows its stack. `compiler/fuzz` has three targets:
+`lex_parse` sends any bytes through the lexer, the parser and the formatter, whose
+output has to format to itself; `check` runs everything `paco check` does; `lower`
+adds the lowering to MIR and the evaluation of constants. The inputs of the last
+two come from a mutator that edits a program into another that still parses. They
+start from the conformance cases and the standard library:
+
+```
+cd compiler/fuzz
+./seed.sh
+cargo +nightly fuzz run -s none check
+python3 triage.py target/x86_64-unknown-linux-gnu/release/check artifacts/check
+```
+
+`.github/workflows/fuzz.yml` runs each target every night and opens an issue for
+each new failure. The fix of one adds its program under `tests/conformance/fuzz/`.
+
+Recursion is bounded in the parser: 256 levels of nesting and 1024 links in a chain
+(`MAX_NESTING` and `MAX_CHAIN`, `PACO-E0117`). The driver runs the passes on a
+thread whose stack holds the tallest tree that allows, so no pass needs a limit of
+its own.
+
+The compiler has no property tests yet. The intended borrow checker invariant is "if
 the program compiles, it is memory-safe", checked against a reference checker
 on small programs.
 
@@ -1198,7 +1249,7 @@ The phases of `requirements.md` §4 map onto the crates above as follows.
 | 9     | `comptime` (full), `#[derive]`.                             | `paco-comptime` (MIR interpreter), `paco-hir` (attribute expansion). |
 | 10    | LLVM backend for `--release`, cross-compilation.          | `paco-codegen-llvm`, `paco-link` (target selection).       |
 | 11    | `paco fmt`, `paco test`, `paco doc`, LSP, query system.   | `paco-driver` (subcommands), `paco-syntax` (trivia).       |
-| 12    | Standard library (`stdlib/`), including `stdlib::blas`.         | (in Paco, not Rust.)                                       |
+| 12    | Standard library (`stdlib/`).                                   | (in Paco, not Rust.)                                       |
 | 13    | Shapes; native reverse-mode autodiff in every build mode (tensors live in `github.com/pacolang/tensor`). | `paco-types` (const generic unification, `Differentiable`, `#[derivative]`), `paco-mir` (autodiff transform, [RFC 0021, automatic differentiation](https://github.com/pacolang/rfcs/blob/main/text/0021-automatic-differentiation.md)), `runtime/` (tape). |
 | 14    | GPU: PTX/SPIR-V codegen. **Largest and riskiest.**        | a third `paco-codegen-*` crate; `paco-mir` (address spaces). |
 

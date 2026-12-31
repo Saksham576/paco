@@ -1,0 +1,7 @@
+error[PACO-E0302] input.paco:6:35: return type mismatch: expected i64, found string
+error[PACO-E0323] input.paco:7:22: `?` on a `Result` can only be used in a function returning `Result<U, E>`
+error[PACO-E0323] input.paco:8:22: `?` on an `Option` can only be used in a function returning `Option<U>`
+error[PACO-E0324] input.paco:9:35: no conversion from i64 to string happens here
+  note: `?` converts an error in a closure only when the closure is written where its type is known, as in an argument
+error[PACO-E0302] input.paco:10:35: return type mismatch: expected i64, found unit
+

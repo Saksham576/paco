@@ -1,0 +1,65 @@
+name: Fuzz
+
+# Looks for inputs that crash or hang the compiler (`compiler/fuzz`) and opens an
+# issue for each new one. It never runs on a pull request.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long each target runs
+        default: '1200'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      # One at a time, so two targets that find one failure open one issue.
+      max-parallel: 1
+      matrix:
+        target: [lex_parse, check, lower]
+    defaults:
+      run:
+        working-directory: compiler/fuzz
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Build
+        run: cargo +nightly fuzz build --sanitizer none ${{ matrix.target }}
+      - name: Fuzz
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '1200' }}
+        run: |
+          ./seed.sh
+          mkdir -p artifacts/${{ matrix.target }}
+          cargo +nightly fuzz run --sanitizer none ${{ matrix.target }} -- \
+            -fork="$(nproc)" -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 \
+            -timeout=10 -rss_limit_mb=2048 -max_len=16384 -max_total_time="$SECONDS_EACH"
+      - name: Open an issue for each new failure
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 triage.py target/x86_64-unknown-linux-gnu/release/${{ matrix.target }}
+          artifacts/${{ matrix.target }} --issues
+      - name: Upload the inputs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: compiler/fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore

@@ -1,0 +1,12 @@
+fn main() {
+    scope(|s| {
+        let local: Vec<i64> = Vec::new();
+        s.spawn(|| local.len());
+    });
+    scope(|s| {
+        let local: Vec<i64> = Vec::new();
+        let r = &local;
+        s.spawn(|| r.len());
+        s.spawn(move || r.len());
+    });
+}

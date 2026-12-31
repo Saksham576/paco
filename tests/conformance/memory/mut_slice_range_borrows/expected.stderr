@@ -9,5 +9,4 @@ error[PACO-E0607] input.paco:18:5: cannot assign to `buf` while it is borrowed
 error[PACO-E0607] input.paco:21:9: cannot assign to `buf` while it is borrowed
   note at input.paco:20:14: first borrow is here
   note at input.paco:23:5: borrow is still used here
-error[PACO-E0601] input.paco:24:9: borrow of temporary value cannot outlive its owner
 

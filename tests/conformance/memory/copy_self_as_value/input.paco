@@ -1,0 +1,43 @@
+module main;
+
+#[derive(Copy)]
+struct P {
+    x: i64,
+
+    fn pair(&self) -> (P, i64) { (self, 1) }
+    fn mpair(&mut self) -> (P, i64) { (self, 1) }
+    fn opt(&self) -> Option<P> { Some(self) }
+    fn res(&self) -> Result<P, string> { Ok(self) }
+    fn boxed(&self) -> Box<P> { Box::new(self) }
+    fn alone(&self) -> P { self }
+    fn read(&self) -> i64 { look(&self, two()) }
+    fn grow(&mut self) { bump(&mut self, two()) }
+}
+
+#[derive(Copy)]
+enum E {
+    A(i64),
+    B,
+
+    fn pair(&self) -> (E, i64) { (self, 1) }
+}
+fn two() -> i64 { print("two"); 2 }
+fn look(p: &P, n: i64) -> i64 { p.x + n }
+fn bump(p: &mut P, n: i64) { p.x += n; }
+fn main() {
+    let mut p = P { x: 3 };
+    let (q, _) = p.pair();
+    print(q.x);
+    let (q, _) = p.mpair();
+    print(q.x);
+    print(p.opt().unwrap().x);
+    match p.res() { Ok(q) => print(q.x), Err(_) => {} }
+    print(p.boxed().x);
+    print(p.alone().x);
+    print(p.read());
+    p.grow();
+    print(p.x);
+    let e = E::A(9);
+    let (f, _) = e.pair();
+    match f { E::A(n) => print(n), E::B => print("b") }
+}

@@ -1,0 +1,70 @@
+trait Zero {
+    fn zero() -> Self;
+    fn raw(&self) -> i64;
+    fn next(&self) -> i64 { Self::zero().raw() + 1 }
+}
+
+struct Tagged<T> {
+    value: T,
+    tag: i64,
+
+    const FIRST: i64 = 9;
+
+    fn new(value: T) -> Self { Self { value: value, tag: Self::FIRST } }
+
+    fn again(self) -> Self {
+        let keep = |tagged: Self| tagged;
+        keep(self)
+    }
+}
+
+methods Tagged<i64>: Zero {
+    fn zero() -> Self { Self { value: 1, tag: Self::FIRST } }
+    fn raw(&self) -> i64 { self.tag }
+}
+
+struct Row<const N: i64> {
+    size: i64,
+
+    fn make() -> Self { Self { size: N } }
+    fn same(&self) -> i64 {
+        let other: Self = Self::make();
+        other.size + self.size
+    }
+}
+
+enum Shape {
+    Empty,
+    Circle(i64),
+    Rect { w: i64, h: i64 },
+
+    fn grown(&self) -> Self {
+        match self {
+            Self::Empty => Self::Circle(1),
+            Self::Circle(r) => Self::Rect { w: *r, h: 2 },
+            Self::Rect { w, h } => Self::Circle(*w * *h),
+        }
+    }
+
+    fn size(&self) -> i64 {
+        match self {
+            Self::Empty => 0,
+            Self::Circle(r) => *r,
+            Self::Rect { w, h } => *w + *h,
+        }
+    }
+}
+
+fn main() {
+    print(Tagged::new("a").again().tag);
+    print(Tagged::new("b").value);
+    let zero: Tagged<i64> = Tagged<i64>::zero();
+    print(zero.next());
+    let row: Row<4> = Row::make();
+    print(row.same());
+    let one = Shape::Empty.grown();
+    let two = one.grown();
+    print(one.size());
+    print(two.size());
+    print(two.grown().size());
+}

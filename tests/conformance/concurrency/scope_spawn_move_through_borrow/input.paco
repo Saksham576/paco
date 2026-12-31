@@ -1,0 +1,33 @@
+struct Config {
+    limit: i64,
+}
+
+fn handle(conn: &Vec<i64>, config: &Config) -> i64 {
+    conn.len() + config.limit
+}
+
+fn start(s: &Scope, value: i64) {
+    let mine = [value];
+    let f: move fn() -> i64 = move || mine[0];
+    s.spawn(f);
+    s.spawn(move || print(mine[0]));
+}
+
+fn main() {
+    let config = Config { limit: 10 };
+    let total = scope(|s| {
+        let shared = &config;
+        let mut handles = Vec::new();
+        for i in 0..3 {
+            let conn: Vec<i64> = (0..i).collect();
+            handles.push(s.spawn(move || handle(&conn, shared)));
+        }
+        let mut total = 0;
+        for h in handles {
+            total += h.join().unwrap_or(0);
+        }
+        total
+    });
+    print(total);
+    scope(|s| start(s, 7));
+}

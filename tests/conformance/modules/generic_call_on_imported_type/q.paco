@@ -1,0 +1,9 @@
+module q;
+
+pub struct A {
+    pub n: i64,
+
+    pub fn clone(&self) -> A {
+        A { n: self.n }
+    }
+}

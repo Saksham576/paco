@@ -1,0 +1,28 @@
+struct Log {
+    lines: Vec<string>,
+
+    fn fill(&mut self) {
+        scope(|s| {
+            s.spawn(|| self.lines.push("line"));
+        });
+        self.lines.push("after")
+    }
+}
+
+fn main() {
+    let mut n = 0;
+    let mut v: Vec<i64> = Vec::new();
+    scope(|s| {
+        let a = s.spawn(|| n += 1);
+        let r = &mut v;
+        let b = s.spawn(move || r.push(1));
+        let _ = a.join();
+        let _ = b.join();
+    });
+    n += 1;
+    v.push(2);
+    print(n + v.len());
+    let mut log = Log { lines: Vec::new() };
+    log.fill();
+    print(log.lines.len());
+}

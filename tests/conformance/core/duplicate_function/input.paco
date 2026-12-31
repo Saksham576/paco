@@ -1,0 +1,9 @@
+const limit: i64 = 1;
+
+fn f() -> i64 { 1 }
+fn f() -> i64 { 2 }
+fn limit() -> i64 { 3 }
+
+fn main() {
+    print(f());
+}

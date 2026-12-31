@@ -1,0 +1,39 @@
+struct Slot<T> {
+    value: Option<T>,
+
+    fn set(&mut self, value: T, count: i64) -> i64 {
+        self.value = Some(value);
+        count
+    }
+}
+
+fn or<T>(first: Option<T>, second: T) -> T {
+    match first {
+        Some(value) => value,
+        None => second,
+    }
+}
+
+fn between(before: i64, nothing: (), after: string) -> string {
+    let _ = nothing;
+    before.display() + after
+}
+
+fn main() {
+    let done: Result<(), string> = Err("late");
+    done.unwrap_or(());
+    or(None, ());
+    or(Some(()), print("the argument runs"));
+
+    let nothing = ();
+    print(between(1, nothing, "a"));
+
+    let mut slot: Slot<()> = Slot { value: None };
+    print(slot.set((), 2));
+    print(slot.value.is_some());
+
+    let call = |unit: (), number: i64| number + 1;
+    print(call((), 2));
+    let task = spawn between(4, (), "b");
+    print(task.join().unwrap_or("panicked"));
+}

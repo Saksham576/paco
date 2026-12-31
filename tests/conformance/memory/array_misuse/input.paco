@@ -1,0 +1,15 @@
+fn local() -> &[i64; 2] {
+    let a = [1, 2];
+    &a
+}
+
+fn main() {
+    let mut a = [1, 2];
+    let r = &a[0];
+    a[0] = 4;
+    print(r);
+    let names = ["x", "y"];
+    let first = names[0];
+    let moved = names;
+    print(names[0]);
+}

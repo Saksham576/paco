@@ -1,0 +1,7 @@
+error[PACO-E0360] input.paco:6:5: cannot infer the type of this value (`Option<_>`); bind it with a type annotation first
+error[PACO-E0360] input.paco:7:5: cannot infer the type of this value (`Result<i64, _>`); bind it with a type annotation first
+error[PACO-E0360] input.paco:8:12: cannot infer the type of this value (`Option<_>`); bind it with a type annotation first
+error[PACO-E0360] input.paco:9:5: cannot infer the type of this value (`Vec<_>`); bind it with a type annotation first
+error[PACO-E0360] input.paco:10:11: cannot infer the type of this value (`Option<_>`); bind it with a type annotation first
+error[PACO-E0360] input.paco:14:9: cannot infer the type of this value (`Vec<_>`); bind it with a type annotation first
+

@@ -1,0 +1,11 @@
+Point { y: 1 }
+true
+false
+Point { y: 1 }
+Point { z: 3 }
+Square(Square { side: 4 })
+true
+Pair { a: a, b: Point { y: 1 } }
+Point { y: 1 }
+Holder { point: Point { y: 9 } }
+Wrap!

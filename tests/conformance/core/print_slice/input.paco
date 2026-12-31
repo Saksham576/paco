@@ -1,0 +1,22 @@
+struct P { n: i64, fn display(&self) -> string { "p" + self.n.display() } }
+struct H { s: []i64 }
+fn show<T: Display>(x: &T) { print(x.display()); }
+fn total(s: &[]i64) { print(s); print(s.display()); }
+fn main() {
+    let mut s = slice_of_zeros<i64>(3);
+    s[1] = 7;
+    print(s);
+    print(&s);
+    print(s.display());
+    show(&s);
+    total(&s);
+    print(&s[1..3]);
+    print(slice_of_zeros<f32>(2));
+    print((1, "a"));
+    print(slice_of_zeros<bool>(0));
+    let h = H { s };
+    print(h.s);
+    print(Some(slice_of_zeros<u8>(2)));
+    let mut v: Vec<P> = Vec::new(); v.push(P { n: 4 });
+    print(v);
+}

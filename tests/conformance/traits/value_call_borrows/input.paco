@@ -1,0 +1,50 @@
+struct Once {
+    text: string,
+
+    fn call(self) -> string { self.text }
+}
+
+struct Pick {
+    items: Vec<string>,
+
+    fn call(&self) -> &string { &self.items[0] }
+}
+
+struct Counter {
+    count: i64,
+
+    fn call(&mut self, by: i64) -> i64 {
+        self.count += by;
+        self.count
+    }
+}
+
+struct Local {
+    count: Rc<i64>,
+
+    fn call(&self) -> i64 { 1 }
+}
+
+fn escape() -> &string {
+    let pick = Pick { items: Vec::new() };
+    pick()
+}
+
+fn main() {
+    let once = Once { text: "a" };
+    print(once());
+    print(once());
+
+    let mut pick = Pick { items: Vec::new() };
+    let first = pick();
+    pick.items.push("b");
+    print(first);
+
+    let mut counter = Counter { count: 0 };
+    let held = &counter;
+    counter(1);
+    print(held.count);
+
+    let local = Local { count: Rc::new(1) };
+    let task = spawn local();
+}

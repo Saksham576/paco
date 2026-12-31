@@ -1,10 +1,10 @@
 error[PACO-E0375] input.paco:6:17: field `name` of the `#[repr(C)]` struct `Fields` has type `string`, which C cannot read
-  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, another `#[repr(C)]` struct, or an enum with a `#[repr]`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, another `#[repr(C)]` struct, an enum with a `#[repr]`, or an array `[T; N]` of one of these
 error[PACO-E0375] input.paco:6:31: field `inner` of the `#[repr(C)]` struct `Fields` has type `Plain`, which C cannot read
-  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, another `#[repr(C)]` struct, or an enum with a `#[repr]`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, another `#[repr(C)]` struct, an enum with a `#[repr]`, or an array `[T; N]` of one of these
 error[PACO-E0375] input.paco:8:1: `#[repr(u8)]` applies to an enum; a struct takes `#[repr(C)]`
-error[PACO-E0375] input.paco:11:8: unknown representation `packed`; use `C`, or an integer type on an enum
-error[PACO-E0375] input.paco:18:5: `Owner` has a `#[repr]` and cannot have a `drop` method
+error[PACO-E0373] input.paco:11:8: unknown representation `transparent`; use `C`, `packed`, `align(N)`, or an integer type on an enum
+error[PACO-E0375] input.paco:18:5: `Owner` has a `#[repr]` that fixes its layout and cannot have a `drop` method
   note: put `Owner` in a field of a struct without `#[repr]` and give that struct the `drop` method
 error[PACO-E0375] input.paco:22:24: variants `A` and `B` have the same value `1`
 error[PACO-E0375] input.paco:24:15: variant `A` has a value, but `NoRepr` has no `#[repr]`

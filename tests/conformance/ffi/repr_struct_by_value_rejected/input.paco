@@ -1,12 +1,33 @@
 module main;
 
-#[repr(C)]
 struct P { a: u8, b: u64 }
+
+#[repr(C)]
+struct Outer { p: *mut u8, half: f16 }
+
+#[repr(C, packed)]
+struct Packed { a: u8, b: u64 }
+
+#[repr(C, align(16))]
+struct Aligned { a: u8 }
+
+#[repr(C)]
+struct Holder { at: [Aligned; 2] }
+
+#[repr(C)]
+struct Empty {}
+
+#[repr(C)]
+struct NoItems { items: [i32; 0] }
 
 enum Shape { Dot, Line(i64) }
 
 extern "C" {
     fn tint(c: P) -> P;
+    fn outer(o: Outer);
+    fn packed(p: Packed);
+    fn holder(h: Holder);
+    fn empty(e: Empty, n: NoItems);
     fn draw(s: Shape, name: string, pair: (i32, i32));
     fn half(x: f16);
     fn each(f: extern "C" fn(P) -> i32);

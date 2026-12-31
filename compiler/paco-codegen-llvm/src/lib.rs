@@ -2,7 +2,11 @@
 //! optimizes it with LLVM's standard pipeline and emits an object file.
 
 #[cfg(feature = "llvm")]
+mod c_struct;
+#[cfg(feature = "llvm")]
 mod codegen;
+#[cfg(feature = "llvm")]
+mod generator;
 #[cfg(feature = "llvm")]
 mod glue;
 

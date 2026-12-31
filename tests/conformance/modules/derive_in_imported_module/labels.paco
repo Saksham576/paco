@@ -1,0 +1,12 @@
+module labels;
+
+use ser;
+
+pub struct Name {
+    pub text: string,
+
+    pub fn label(&self) -> string { self.text.clone() }
+}
+
+#[derive(Label)]
+pub struct Wrap { pub name: Name }

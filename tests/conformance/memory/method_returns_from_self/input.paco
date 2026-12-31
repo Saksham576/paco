@@ -1,0 +1,71 @@
+module main;
+
+trait Pick {
+    fn pick<'a>(&self, k: &'a i64) -> &'a i64;
+
+    fn own(&self, k: &i64) -> &i64;
+}
+
+struct Table {
+    rows: Vec<i64>,
+    names: Vec<string>,
+
+    fn row(&self, at: &i64) -> &i64 { &self.rows[*at] }
+
+    fn named<'a>(&'a self, at: &i64) -> &'a i64 { &self.rows[*at] }
+
+    fn slot(&mut self, at: &i64) -> &mut i64 { &mut self.rows[*at] }
+
+    fn slot_named<'a>(&'a mut self, at: &i64) -> &'a mut i64 { &mut self.rows[*at] }
+
+    fn find(&self, name: &string) -> Option<&string> {
+        for x in self.names.iter() {
+            if *x == *name { return Some(x); }
+        }
+        None
+    }
+
+    fn first(table: &Table) -> &i64 { &table.rows[0] }
+}
+
+methods Table: Pick {
+    fn pick<'a>(&self, k: &'a i64) -> &'a i64 { k }
+
+    fn own(&self, k: &i64) -> &i64 { self.row(k) }
+}
+
+fn by_bound<T: Pick>(t: &T) -> &i64 {
+    let at = 1;
+    t.own(&at)
+}
+
+fn main() {
+    let mut rows = Vec::new();
+    rows.push(10);
+    rows.push(20);
+    let mut names = Vec::new();
+    names.push("a");
+    let mut t = Table { rows: rows, names: names };
+    // The index is gone before the row is read.
+    let row = {
+        let at = 1;
+        t.row(&at)
+    };
+    print(*row);
+    let slot = {
+        let at = 0;
+        t.slot(&at)
+    };
+    *slot += 1;
+    *t.slot_named(&1) += 1;
+    print(*t.named(&0));
+    print(*by_bound(&t));
+    print(t.find(&"a"));
+    print(*Table::first(&t));
+    let k = 5;
+    let picked = {
+        let other = Table { rows: Vec::new(), names: Vec::new() };
+        other.pick(&k)
+    };
+    print(*picked);
+}

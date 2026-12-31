@@ -1,0 +1,17 @@
+fn scale(x: bf16, y: bf16) -> bf16 { x * y }
+
+fn again(x: bf16) -> bf16 { x + x }
+
+fn half(x: f16) -> f16 {
+    let mut out = x;
+    out += x;
+    out
+}
+
+// Storing, converting and comparing are what the types are for.
+fn stored(x: f16) -> bool {
+    let wide = x as f32;
+    wide * 2.0 > 1.0 && x > (0.5 as f16)
+}
+
+fn main() {}

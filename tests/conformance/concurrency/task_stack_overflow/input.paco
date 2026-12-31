@@ -1,0 +1,10 @@
+module main;
+
+fn deep(n: i64) -> i64 {
+    if n == 0 { 0 } else { 1 + deep(n - 1) }
+}
+
+fn main() {
+    let h = spawn deep(100000000);
+    let _ = h.join();
+}

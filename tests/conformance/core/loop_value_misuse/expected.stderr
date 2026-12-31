@@ -1,0 +1,9 @@
+error[PACO-E0308] input.paco:5:9: break with a value cannot be used outside of a `loop`
+  note: a `while` or a `for` can end without a `break`, so it has no value to give
+error[PACO-E0308] input.paco:8:9: break with a value cannot be used outside of a `loop`
+  note: a `while` or a `for` can end without a `break`, so it has no value to give
+error[PACO-E0304] input.paco:14:9: `break` values have incompatible types: i64 and string
+error[PACO-E0304] input.paco:20:9: `break` values have incompatible types: i64 and unit
+error[PACO-E0302] input.paco:22:5: type mismatch: expected string, found i64
+error[PACO-E0308] input.paco:24:23: break cannot be used outside of a loop
+

@@ -1,0 +1,24 @@
+module main;
+
+#[repr(C)]
+struct Key { kind: u32, code: i32 }
+
+#[repr(C)]
+struct Motion { kind: u32, x: f32, y: f32 }
+
+#[repr(C)]
+union Event { kind: u32, key: Key, motion: Motion }
+
+extern "C" {
+    fn next_event(e: *mut Event);
+}
+
+fn main() {
+    print(size_of<Event>());
+    let mut e = Event { kind: 0 };
+    unsafe {
+        next_event(&mut e as *mut Event);
+        print(e.kind);
+        print(e.motion.x);
+    }
+}

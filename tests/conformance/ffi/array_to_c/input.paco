@@ -1,0 +1,21 @@
+#[repr(C)]
+struct Vertex { id: u8, position: [f32; 4], tag: i16 }
+
+extern "C" {
+    fn sum4(xs: *const f32) -> f32;
+    fn double_all(xs: *mut i32, n: i64);
+    fn vertex_sum(v: *mut Vertex) -> f64;
+}
+
+fn main() {
+    let a: [f32; 4] = [1.0, 2.0, 3.0, 4.5];
+    let mut b: [i32; 3] = [1, 2, 3];
+    let mut v = Vertex { id: 7, position: [0.5; 4], tag: -2 };
+    unsafe {
+        print(sum4(a.as_ptr()));
+        double_all(b.as_mut_ptr(), b.len());
+        print(vertex_sum(&mut v as *mut Vertex));
+    }
+    print(b);
+    print(v.position);
+}

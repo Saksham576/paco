@@ -1,12 +1,6 @@
 //! Byte layout for MIR types.
 
-use paco_types::Type;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Repr {
-    Default,
-    C,
-}
+use paco_types::{Repr, ReprSpec, Type};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FieldLayout {
@@ -21,10 +15,13 @@ pub struct Layout {
     pub fields: Vec<FieldLayout>,
 }
 
-/// Whether `ty` is `&[]T` or `&mut []T`, held as its own data pointer and
-/// length like a `[]T`.
-pub fn is_slice_view(ty: &Type) -> bool {
-    matches!(ty, Type::Borrow { ty, .. } if matches!(ty.as_ref(), Type::Slice(_)))
+/// Whether `ty` is `&[]T`, `&mut []T` or `&string`, held as its own data
+/// pointer and length like what it borrows.
+pub fn is_view(ty: &Type) -> bool {
+    match ty {
+        Type::Borrow { mutable, ty } => matches!(ty.as_ref(), Type::Slice(_)) || !mutable && **ty == Type::String,
+        _ => false,
+    }
 }
 
 pub fn scalar_layout(ty: &Type) -> Option<Layout> {
@@ -38,13 +35,8 @@ pub fn scalar_layout(ty: &Type) -> Option<Layout> {
         Type::String => leaf(16, 8),
         Type::Slice(_) => leaf(16, 8),
         Type::RawPointer { .. } | Type::Fn(..) => leaf(8, 8),
-        Type::Borrow { ty, .. } => {
-            if matches!(ty.as_ref(), Type::Slice(_) | Type::Dyn(_)) {
-                leaf(16, 8)
-            } else {
-                leaf(8, 8)
-            }
-        }
+        Type::Borrow { ty: referent, .. } if is_view(ty) || matches!(referent.as_ref(), Type::Dyn(_)) => leaf(16, 8),
+        Type::Borrow { .. } => leaf(8, 8),
         // `type` (`phase-9-comptime` Decision 5): never actually read or
         // written by compiled code (see `type_layout.rs::builtin_ty`'s own
         // comment) — an 8-byte placeholder, matching `RawPointer`'s own
@@ -57,6 +49,7 @@ pub fn scalar_layout(ty: &Type) -> Option<Layout> {
         Type::Struct(_, _)
         | Type::Enum(_, _)
         | Type::Tuple(_)
+        | Type::Array(_)
         | Type::Generic(_)
         | Type::Dyn(_)
         | Type::Unknown
@@ -64,22 +57,32 @@ pub fn scalar_layout(ty: &Type) -> Option<Layout> {
     }
 }
 
+/// What `paco_alloc` and `paco_calloc` guarantee; a value with a higher
+/// alignment comes from `paco_calloc_aligned`.
+pub const ALLOCATOR_ALIGN: u64 = 16;
+
 pub(crate) fn align_up(offset: u64, align: u64) -> u64 {
     offset.div_ceil(align) * align
 }
 
-pub fn struct_layout(fields: &[(String, Layout)], repr: Repr) -> Layout {
+pub fn struct_layout(fields: &[(String, Layout)], spec: ReprSpec) -> Layout {
     let mut ordered: Vec<&(String, Layout)> = fields.iter().collect();
-    if repr == Repr::Default {
+    if spec.repr == Repr::Default && !spec.packed {
         ordered.sort_by_key(|(_, layout)| std::cmp::Reverse(layout.align));
     }
 
     let mut offset = 0u64;
-    let mut align = 1u64;
+    let mut align = spec.align.unwrap_or(1);
     let mut field_layouts = Vec::with_capacity(ordered.len());
     for (name, layout) in ordered {
-        align = align.max(layout.align);
-        offset = align_up(offset, layout.align);
+        let field_align = if spec.packed { 1 } else { layout.align };
+        align = align.max(field_align);
+        if spec.is_union {
+            field_layouts.push(FieldLayout { name: name.clone(), offset: 0 });
+            offset = offset.max(layout.size);
+            continue;
+        }
+        offset = align_up(offset, field_align);
         field_layouts.push(FieldLayout { name: name.clone(), offset });
         offset += layout.size;
     }
@@ -104,7 +107,7 @@ mod tests {
             field("c", scalar_layout(&Type::Bool).unwrap()),
         ];
 
-        let layout = struct_layout(&fields, Repr::C);
+        let layout = struct_layout(&fields, ReprSpec::C);
 
         assert_eq!(layout.align, 8);
         assert_eq!(layout.size, 24);
@@ -126,7 +129,7 @@ mod tests {
             field("c", scalar_layout(&Type::Bool).unwrap()),
         ];
 
-        let layout = struct_layout(&fields, Repr::Default);
+        let layout = struct_layout(&fields, ReprSpec::default());
 
         assert_eq!(layout.align, 8);
         assert_eq!(layout.size, 16);
@@ -138,6 +141,30 @@ mod tests {
                 FieldLayout { name: "c".to_string(), offset: 9 },
             ]
         );
+    }
+
+    #[test]
+    fn packed_keeps_declaration_order_without_padding() {
+        let fields = vec![
+            field("tag", scalar_layout(&Type::Int(IntWidth::U8)).unwrap()),
+            field("len", scalar_layout(&Type::Int(IntWidth::U32)).unwrap()),
+        ];
+
+        let layout = struct_layout(&fields, ReprSpec { packed: true, ..ReprSpec::default() });
+
+        assert_eq!((layout.size, layout.align), (5, 1));
+        assert_eq!(layout.fields[1], FieldLayout { name: "len".to_string(), offset: 1 });
+    }
+
+    #[test]
+    fn align_raises_the_alignment_and_rounds_the_size_up() {
+        let fields = vec![field("a", scalar_layout(&Type::Int(IntWidth::I64)).unwrap())];
+
+        let raised = struct_layout(&fields, ReprSpec { align: Some(64), ..ReprSpec::C });
+        assert_eq!((raised.size, raised.align), (64, 64));
+
+        let lower = struct_layout(&fields, ReprSpec { align: Some(2), ..ReprSpec::C });
+        assert_eq!((lower.size, lower.align), (8, 8));
     }
 
     #[test]

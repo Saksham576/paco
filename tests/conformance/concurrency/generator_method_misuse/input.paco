@@ -1,0 +1,23 @@
+module main;
+
+struct Reader {
+    left: i64,
+
+    iter fn items(&self) -> i64 {
+        yield self.left;
+    }
+}
+
+fn outlives() -> Generator<i64> {
+    let reader = Reader { left: 1 };
+    reader.items()
+}
+
+fn changed() {
+    let mut reader = Reader { left: 1 };
+    let mut items = reader.items();
+    reader.left = 2;
+    print(items.next().unwrap());
+}
+
+fn main() {}

@@ -1,0 +1,37 @@
+module main;
+
+// A generator holds what it was passed by `&`.
+
+iter fn items(v: &Vec<i64>) -> &i64 {
+    for x in v {
+        yield x;
+    }
+}
+
+iter fn sums(v: &Vec<i64>) -> i64 {
+    let mut total = 0;
+    for x in v {
+        total += *x;
+        yield total;
+    }
+}
+
+fn make() -> Generator<&i64> {
+    let v: Vec<i64> = Vec::new();
+    items(&v)
+}
+
+fn make_values() -> Generator<i64> {
+    let v: Vec<i64> = Vec::new();
+    sums(&v)
+}
+
+fn changes_what_it_reads() {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(1);
+    let mut g = sums(&v);
+    v.push(3);
+    print(g.next());
+}
+
+fn main() {}

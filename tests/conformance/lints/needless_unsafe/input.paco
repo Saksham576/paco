@@ -1,0 +1,22 @@
+extern "C" {
+    fn getpid() -> i32;
+}
+
+unsafe fn raw() -> i64 { 1 }
+
+fn main() {
+    unsafe { print(1) }
+    unsafe { print(raw()) }
+    let pid = unsafe { getpid() };
+    let x = 5;
+    let p = &x as *const i64;
+    print(unsafe { *p });
+    unsafe {
+        let n = 1;
+        unsafe { print(raw() + n) }
+    }
+    quiet();
+}
+
+#[allow(needless_unsafe)]
+fn quiet() { unsafe { print(2) } }

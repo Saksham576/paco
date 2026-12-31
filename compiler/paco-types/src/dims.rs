@@ -7,6 +7,8 @@ use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use paco_syntax::ast::BinaryOp;
+
 use crate::Type;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
@@ -25,6 +27,17 @@ pub enum DimOp {
 }
 
 impl DimOp {
+    pub(crate) fn of(op: BinaryOp) -> Option<DimOp> {
+        Some(match op {
+            BinaryOp::Add => DimOp::Add,
+            BinaryOp::Sub => DimOp::Sub,
+            BinaryOp::Mul => DimOp::Mul,
+            BinaryOp::Div => DimOp::Div,
+            BinaryOp::Rem => DimOp::Rem,
+            _ => return None,
+        })
+    }
+
     fn symbol(self) -> &'static str {
         match self {
             DimOp::Add => "+",

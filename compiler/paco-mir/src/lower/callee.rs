@@ -182,7 +182,7 @@ impl<'a> Lowerer<'a> {
 
     /// Reads a value behind several borrows, as a parameter bound to a
     /// reference makes it, down to the last one, and gives its type then.
-    fn single_borrow(&mut self, expr: &Expr) -> Type {
+    pub(super) fn single_borrow(&mut self, expr: &Expr) -> Type {
         let ty = self.type_of(expr);
         let mut single = &ty;
         while let Type::Borrow { ty: referent, .. } = single

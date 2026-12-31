@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::scheduler::{Runtime, SchedulerShared};
+use crate::scope::check_cancelled;
 use crate::sync::Notify;
 
 /// Drops one value in place. The compiler passes the type's generated drop
@@ -37,7 +38,6 @@ struct Queue {
 
 impl Queue {
     fn new(capacity: usize, element: Element) -> Self {
-        let capacity = capacity.max(1);
         let size = element.size.max(1);
         let layout = Layout::from_size_align(
             size.checked_mul(capacity).expect("channel capacity overflows"),
@@ -172,7 +172,7 @@ impl Clone for Sender {
 
 /// Creates a channel whose elements are `element_size` bytes, aligned for
 /// `element_align`, and dropped by `drop_fn` when the channel ends with them
-/// still queued.
+/// still queued. `capacity` is at least 1.
 pub fn channel(
     runtime: &Runtime,
     capacity: usize,
@@ -180,10 +180,11 @@ pub fn channel(
     element_align: usize,
     drop_fn: Option<ValueDrop>,
 ) -> (Sender, Receiver) {
+    assert!(capacity > 0, "a channel holds at least one value");
     let element = Element { size: element_size, align: element_align, drop_fn };
     let inner = Arc::new(Inner {
         queue: Mutex::new(Queue::new(capacity, element)),
-        capacity: capacity.max(1),
+        capacity,
         element,
         send_waiters: Mutex::new(Vec::new()),
         recv_waiters: Mutex::new(Vec::new()),
@@ -196,51 +197,69 @@ pub fn channel(
 
 impl Sender {
     /// Moves one value into the channel. The value is copied into the queue on
-    /// success, and dropped here when the channel is closed, so the caller
-    /// never drops it.
+    /// success, and dropped here when the channel is closed or the task is
+    /// cancelled, so the caller never drops it. A cancelled task is unwinding
+    /// on return, here and in [`Receiver::recv`].
     ///
     /// # Safety
     /// `value` must point to `element_size` readable, initialized bytes.
     pub unsafe fn send(&self, value: *const u8) -> bool {
+        if check_cancelled() {
+            // SAFETY: the caller guarantees `value` is one live element.
+            unsafe { drop_unwinding(self.inner.element, value) };
+            return false;
+        }
+        // SAFETY: the caller's guarantee is `try_send`'s, and the value stays
+        // the caller's while `try_send` returns `None`; so for the call below.
+        if let Some(sent) = unsafe { self.try_send(value, None) } {
+            return sent;
+        }
         loop {
-            if self.inner.closed.load(Ordering::Acquire) {
-                // SAFETY: the caller guarantees `value` is one initialized
-                // element.
-                unsafe { drop_value(self.inner.element, value) };
+            let notify = Notify::current(&self.inner.scheduler);
+            // SAFETY: as above.
+            if let Some(sent) = unsafe { self.try_send(value, Some(&notify)) } {
+                return sent;
+            }
+            if let Err(cancelled) = notify.park() {
+                self.stop_waiting(&notify);
+                cancelled.unwind();
+                // SAFETY: as above.
+                unsafe { drop_unwinding(self.inner.element, value) };
                 return false;
             }
-            let notify = {
-                let mut queue = self.inner.queue.lock().expect("channel queue lock is never held across a panic");
-                if self.inner.closed.load(Ordering::Acquire) {
-                    drop(queue);
-                    // SAFETY: as above.
-                    unsafe { drop_value(self.inner.element, value) };
-                    return false;
-                }
-                if queue.len < queue.capacity {
-                    // SAFETY: the caller guarantees `value` is readable for
-                    // the element's size.
-                    unsafe { queue.push(value) };
-                    drop(queue);
-                    wake_all(&self.inner.recv_waiters);
-                    return true;
-                }
-                let notify = Notify::current(&self.inner.scheduler);
-                self.inner
-                    .send_waiters
-                    .lock()
-                    .expect("channel waiter lock is never held across a panic")
-                    .push(notify.clone());
-                notify
-            };
-            notify.park();
         }
     }
 
-    pub fn is_ready(&self) -> bool {
-        !self.inner.closed.load(Ordering::Acquire)
-            && self.inner.queue.lock().expect("channel queue lock is never held across a panic").len
-                < self.inner.capacity
+    /// Sends if the channel has room or is closed, as [`Sender::send`] does.
+    /// Otherwise leaves the value with the caller, registers `waiter` to be
+    /// notified of the next change, and returns `None`.
+    ///
+    /// # Safety
+    /// As for [`Sender::send`].
+    pub(crate) unsafe fn try_send(&self, value: *const u8, waiter: Option<&Notify>) -> Option<bool> {
+        let inner = &self.inner;
+        let mut queue = inner.queue.lock().expect("channel queue lock is never held across a panic");
+        if inner.closed.load(Ordering::Acquire) {
+            drop(queue);
+            // SAFETY: the caller guarantees `value` is one initialized element.
+            unsafe { drop_value(inner.element, value) };
+            return Some(false);
+        }
+        if queue.len < queue.capacity {
+            // SAFETY: the caller guarantees `value` is readable for the
+            // element's size.
+            unsafe { queue.push(value) };
+            drop(queue);
+            wake_all(&inner.recv_waiters);
+            return Some(true);
+        }
+        register(&inner.send_waiters, waiter);
+        None
+    }
+
+    /// Takes back a waiter that `try_send` registered.
+    pub(crate) fn stop_waiting(&self, waiter: &Notify) {
+        unregister(&self.inner.send_waiters, waiter);
     }
 
     /// Closes the channel immediately, regardless of how many `Sender`
@@ -264,35 +283,54 @@ impl Receiver {
     /// # Safety
     /// `out` must point to `element_size` writable bytes.
     pub unsafe fn recv(&self, out: *mut u8) -> bool {
+        if check_cancelled() {
+            return false;
+        }
+        // SAFETY: the caller's guarantee is `try_recv`'s; so for the call below.
+        if let Some(received) = unsafe { self.try_recv(out, None) } {
+            return received;
+        }
         loop {
-            let notify = {
-                let mut queue = self.inner.queue.lock().expect("channel queue lock is never held across a panic");
-                if queue.len > 0 {
-                    // SAFETY: the caller guarantees `out` is writable for the
-                    // element's size.
-                    unsafe { queue.pop(out) };
-                    drop(queue);
-                    wake_all(&self.inner.send_waiters);
-                    return true;
-                }
-                if self.inner.closed.load(Ordering::Acquire) {
-                    return false;
-                }
-                let notify = Notify::current(&self.inner.scheduler);
-                self.inner
-                    .recv_waiters
-                    .lock()
-                    .expect("channel waiter lock is never held across a panic")
-                    .push(notify.clone());
-                notify
-            };
-            notify.park();
+            let notify = Notify::current(&self.inner.scheduler);
+            // SAFETY: as above.
+            if let Some(received) = unsafe { self.try_recv(out, Some(&notify)) } {
+                return received;
+            }
+            if let Err(cancelled) = notify.park() {
+                self.stop_waiting(&notify);
+                cancelled.unwind();
+                return false;
+            }
         }
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.inner.queue.lock().expect("channel queue lock is never held across a panic").len > 0
-            || self.inner.closed.load(Ordering::Acquire)
+    /// Receives if a value is queued, or fails if the channel is closed and
+    /// empty, as [`Receiver::recv`] does. Otherwise registers `waiter` to be
+    /// notified of the next change, and returns `None`.
+    ///
+    /// # Safety
+    /// As for [`Receiver::recv`].
+    pub(crate) unsafe fn try_recv(&self, out: *mut u8, waiter: Option<&Notify>) -> Option<bool> {
+        let inner = &self.inner;
+        let mut queue = inner.queue.lock().expect("channel queue lock is never held across a panic");
+        if queue.len > 0 {
+            // SAFETY: the caller guarantees `out` is writable for the
+            // element's size.
+            unsafe { queue.pop(out) };
+            drop(queue);
+            wake_all(&inner.send_waiters);
+            return Some(true);
+        }
+        if inner.closed.load(Ordering::Acquire) {
+            return Some(false);
+        }
+        register(&inner.recv_waiters, waiter);
+        None
+    }
+
+    /// Takes back a waiter that `try_recv` registered.
+    pub(crate) fn stop_waiting(&self, waiter: &Notify) {
+        unregister(&self.inner.recv_waiters, waiter);
     }
 
     /// A consumer signalling it wants no more values; queued values stay
@@ -315,6 +353,32 @@ unsafe fn drop_value(element: Element, value: *const u8) {
         // SAFETY: the caller guarantees `value` points to one live element.
         unsafe { drop_fn(value.cast_mut()) };
     }
+}
+
+/// The caller holds the channel's queue lock, so that no change is missed
+/// between finding nothing to do and waiting.
+/// [`drop_value`] in a task that is unwinding, whose drop glue would otherwise
+/// return at its first call.
+///
+/// # Safety
+/// As [`drop_value`].
+unsafe fn drop_unwinding(element: Element, value: *const u8) {
+    crate::locals::enter_cleanup();
+    // SAFETY: the caller's guarantee is the same.
+    unsafe { drop_value(element, value) };
+    crate::locals::leave_cleanup();
+}
+
+fn register(waiters: &Mutex<Vec<Notify>>, waiter: Option<&Notify>) {
+    if let Some(waiter) = waiter {
+        waiters.lock().expect("channel waiter lock is never held across a panic").push(waiter.clone());
+    }
+}
+
+/// Once this returns, `waiter` has either been notified already or never will
+/// be: `wake_all` notifies under the same lock.
+fn unregister(waiters: &Mutex<Vec<Notify>>, waiter: &Notify) {
+    waiters.lock().expect("channel waiter lock is never held across a panic").retain(|other| !other.same(waiter));
 }
 
 fn wake_all(waiters: &Mutex<Vec<Notify>>) {

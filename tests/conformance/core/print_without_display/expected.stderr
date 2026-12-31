@@ -1,0 +1,4 @@
+error[PACO-E0340] input.paco:7:5: `[]Point` does not satisfy `Display`; `print` requires it
+  note: that needs `Point: Display`
+error[PACO-E0340] input.paco:9:5: `fn(i64) -> i64` does not satisfy `Display`; `print` requires it
+

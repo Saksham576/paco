@@ -11,7 +11,7 @@ fn main() {
         print(*b);
     }
 
-    let words = "one two".split(&" ");
+    let words = "one two".split(&" ").collect<Vec<&string>>();
     for word in &words {
         print(*word);
     }

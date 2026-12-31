@@ -1,0 +1,10 @@
+error[PACO-E0377] input.paco:6:15: public `Safe.mode` mentions the private type `Mode`
+  note: make `Mode` `pub`, or `Safe.mode` private
+error[PACO-E0377] input.paco:9:31: public `Safe::open` mentions the private type `Secret`
+  note: make `Secret` `pub`, or `Safe::open` private
+error[PACO-E0377] input.paco:13:18: public `leak` mentions the private type `Secret`
+  note: make `Secret` `pub`, or `leak` private
+error[PACO-E0377] input.paco:15:29: public `deep` mentions the private type `Secret`
+  note: make `Secret` `pub`, or `deep` private
+error[PACO-E0377] input.paco:24:27: public `i64::mode` mentions the private type `Mode`
+  note: make `Mode` `pub`, or `i64::mode` private

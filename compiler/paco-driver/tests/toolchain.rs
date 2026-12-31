@@ -217,7 +217,10 @@ fn dynamic_cross_builds_report_a_missing_glibc_and_missing_extern_libraries() {
 
     fs::create_dir_all(sysroot.path().join("lib")).unwrap();
     fs::write(sysroot.path().join("lib/libc.so.6"), "").unwrap();
-    let (_dir, input) = scratch("no-blas", "use stdlib::blas;\n\nfn main() {\n    print(1)\n}\n");
+    let (_dir, input) = scratch(
+        "no-blas",
+        "#[link(name = \"blas\")]\nextern \"C\" {\n    fn cblas_dasum(n: i32, x: *const float, incx: i32) -> float;\n}\n\nfn main() {\n    print(1)\n}\n",
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_paco"))
         .env("PACO_SYSROOT", sysroot.path())
         .args(["build", "--target", &target])

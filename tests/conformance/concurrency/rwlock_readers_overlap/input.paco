@@ -1,0 +1,34 @@
+module main;
+
+fn reader(l: Arc<RwLock<i64>>, inside: Arc<Sender<i64>>, go: Arc<Receiver<bool>>) {
+    l.read(|v| {
+        let _ = inside.send(*v);
+        let _ = go.recv();
+    });
+}
+
+/// The eighth message arrives only if eight readers hold the lock at once.
+fn main() {
+    let l = Arc::new(RwLock::new(5));
+    let (inside, entered) = channel<i64>(capacity: 8);
+    let (go, wait) = channel<bool>(capacity: 8);
+    let inside = Arc::new(inside);
+    let wait = Arc::new(wait);
+    let mut readers = Vec::new();
+    for _ in 0..8 {
+        readers.push(spawn reader(l.clone(), inside.clone(), wait.clone()));
+    }
+    let mut sum = 0;
+    for _ in 0..8 {
+        sum += entered.recv().unwrap();
+    }
+    print(sum);
+    for _ in 0..8 {
+        let _ = go.send(true);
+    }
+    for h in readers {
+        let _ = h.join();
+    }
+    l.update(|v| *v += 1);
+    print(l.read(|v| *v));
+}

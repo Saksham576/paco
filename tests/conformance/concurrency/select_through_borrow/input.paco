@@ -1,6 +1,6 @@
 fn take(rx: &Receiver<i64>) -> i64 {
     select {
-        v = rx.recv() => v,
+        v = rx.recv() => v.unwrap_or(0),
         default => 0,
     }
 }

@@ -1,0 +1,26 @@
+struct Both {
+    a: &string,
+    b: &string,
+}
+
+struct Text {
+    value: string,
+
+    fn unnamed(&self, other: &string) -> Both { Both { a: &self.value, b: other } }
+
+    fn with<'a>(&'a self, other: &'a string) -> Both { Both { a: &self.value, b: other } }
+}
+
+fn escapes(text: &Text) -> Both {
+    let other = "o" + "ther";
+    text.with(&other)
+}
+
+fn main() {
+    let text = Text { value: "t" + "" };
+    let both = {
+        let other = "o" + "ther";
+        text.with(&other)
+    };
+    print(both.b);
+}

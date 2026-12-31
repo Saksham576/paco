@@ -1,0 +1,17 @@
+module main;
+
+struct Plain {
+    n: i64,
+}
+
+fn work() -> i64 { 1 }
+
+fn show<T>(x: Option<T>) {
+    print(x);
+}
+
+fn main() {
+    print(Some(spawn work()));
+    print(Some(Cell::new(1)));
+    print(Some(Plain { n: 1 }));
+}

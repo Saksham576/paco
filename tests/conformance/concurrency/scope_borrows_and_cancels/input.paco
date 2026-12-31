@@ -1,0 +1,34 @@
+use stdlib::time;
+
+struct Guard {
+    fn drop(&mut self) { print("dropped") }
+}
+
+fn slow(ready: &Sender<i64>) -> i64 {
+    let g = Guard {};
+    let _ = ready.send(1);
+    time::sleep(time::Duration::seconds(60));
+    1
+}
+
+fn main() {
+    let words: Vec<string> = Vec::new();
+    let mut n = 0;
+    scope(|s| {
+        s.limit(2);
+        let a = s.spawn(|| words.len() + 1);
+        let b = s.spawn(|| words.len() + 2);
+        n = a.join().unwrap_or(0) + b.join().unwrap_or(0);
+    });
+    print(n);
+    let (tx, rx) = channel<i64>(capacity: 1);
+    scope(|s| {
+        let h = s.spawn(|| slow(&tx));
+        let _ = rx.recv();
+        s.cancel();
+        match h.join() {
+            Ok(_) => print("finished"),
+            Err(p) => print(p.message()),
+        }
+    });
+}

@@ -3,6 +3,8 @@
 //! over by address, so [`lower_c_abi`] rewrites the boundary itself: what an
 //! `extern "C"` function takes and returns, and the calls that reach one.
 
+mod classify;
+
 use std::collections::HashMap;
 
 use paco_types::{IntWidth, Type};
@@ -12,6 +14,8 @@ use crate::{
     BasicBlock, BasicBlockId, BlockSpans, Body, CallTarget, Local, LocalDecl, Operand, Place, Rvalue, Statement,
     Terminator, TypeLayouts,
 };
+
+pub use classify::{AbiReg, CAbi, PassMode, SigAbi, classify_signature, struct_signature};
 
 type Signature = (String, Vec<Type>, Type);
 

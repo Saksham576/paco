@@ -1,0 +1,162 @@
+//! What a place reached through a borrow borrows, and what a borrow read out
+//! of a place borrows.
+
+use super::{
+    BorrowOrigin, Expr, OwnershipState, Program, Span, Ty, UnaryOp, borrow_origins_from_expr,
+    borrow_owners_or_temporary, expr_ty, extend_place_path, is_unique_borrow, place_root, ty_may_hold_borrow,
+};
+
+/// The expression a place expression goes through next: `a.b` in `a.b.c`.
+fn place_base(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Field { base, .. } | Expr::Index { base, .. } => Some(base),
+        Expr::Unary { op: UnaryOp::Deref, expr, .. } => Some(expr),
+        _ => None,
+    }
+}
+
+fn is_reference(expr: &Expr, program: &Program, state: &OwnershipState) -> bool {
+    matches!(program.expr_types.get(&std::ptr::from_ref(expr)), Some(paco_types::Type::Borrow { .. }))
+        || matches!(expr_ty(expr, program, state), Some(Ty::Borrow { .. }))
+}
+
+/// Whether the last pointer the place `expr` goes through is a raw one. What it
+/// points to isn't the local that holds it, and the `unsafe` code that reads it
+/// answers for how long that lives.
+fn is_behind_raw_pointer(expr: &Expr, program: &Program, state: &OwnershipState) -> bool {
+    let is_raw = |expr: &Expr| {
+        matches!(program.expr_types.get(&std::ptr::from_ref(expr)), Some(paco_types::Type::RawPointer { .. }))
+    };
+    std::iter::successors(place_base(expr), |expr| place_base(expr))
+        .find(|expr| is_raw(expr) || is_reference(expr, program, state))
+        .is_some_and(is_raw)
+}
+
+/// The origins of `&expr` or `&mut expr`.
+///
+/// A place reached through a borrow belongs to what the borrow is of, and not
+/// to the local or the temporary that holds it: `&self.inner().items` borrows
+/// `self`.
+pub(super) fn place_borrow_origins(
+    expr: &Expr,
+    mutable: bool,
+    span: Span,
+    program: &Program,
+    state: &OwnershipState,
+) -> Vec<BorrowOrigin> {
+    if is_behind_raw_pointer(expr, program, state) {
+        return Vec::new();
+    }
+    origins_behind(place_base(expr), program, state).unwrap_or_else(|| {
+        borrow_owners_or_temporary(expr, mutable, program, state)
+            .into_iter()
+            .map(|(owner, mutable)| BorrowOrigin {
+                owner,
+                mutable,
+                created_at: span,
+                local_escape: false,
+                field_path: None,
+            })
+            .collect()
+    })
+}
+
+/// The origins of the borrow a method takes of its receiver, which may be a
+/// borrow already.
+pub(super) fn receiver_borrow_origins(
+    receiver: &Expr,
+    mutable: bool,
+    span: Span,
+    program: &Program,
+    state: &OwnershipState,
+) -> Vec<BorrowOrigin> {
+    origins_behind(Some(receiver), program, state)
+        .unwrap_or_else(|| place_borrow_origins(receiver, mutable, span, program, state))
+}
+
+/// The origins that a method's receiver adds to those of its own value, when
+/// it is behind a borrow `reborrow_origins` follows.
+pub(super) fn origins_behind_receiver(
+    receiver: &Expr,
+    program: &Program,
+    state: &OwnershipState,
+) -> Option<Vec<BorrowOrigin>> {
+    if is_reference(receiver, program, state) && reborrow_origins(receiver, program, state).is_some() {
+        return Some(Vec::new());
+    }
+    origins_behind(place_base(receiver), program, state)
+}
+
+/// The origins of the last borrow that the place `expr` goes through, `expr`
+/// included.
+fn origins_behind(expr: Option<&Expr>, program: &Program, state: &OwnershipState) -> Option<Vec<BorrowOrigin>> {
+    let reference =
+        std::iter::successors(expr, |expr| place_base(expr)).find(|expr| is_reference(expr, program, state))?;
+    reborrow_origins(reference, program, state)
+}
+
+/// The origins of what `reference` points to. `None` for a local, and for a
+/// `&mut` in a place, which a reborrow also keeps from being used:
+/// `borrow_owners` knows both.
+fn reborrow_origins(reference: &Expr, program: &Program, state: &OwnershipState) -> Option<Vec<BorrowOrigin>> {
+    if matches!(reference, Expr::Ident(..))
+        || place_root(reference).is_some() && is_unique_borrow(reference, program, state)
+    {
+        return None;
+    }
+    let whole = |origin| BorrowOrigin { field_path: None, ..origin };
+    Some(borrow_origins_from_expr(reference, program, state).into_iter().map(whole).collect())
+}
+
+/// The origins of the value read from the place `expr`, `holder.part` or
+/// `parts[0]`, when it is a borrow or holds one.
+pub(super) fn read_origins(expr: &Expr, program: &Program, state: &OwnershipState) -> Vec<BorrowOrigin> {
+    let checked = program.expr_types.get(&std::ptr::from_ref(expr));
+    if !is_reference(expr, program, state) && !checked.is_some_and(|ty| program.type_may_hold(ty)) {
+        return Vec::new();
+    }
+    let (mut root, mut references) = (expr, 0);
+    while let Some(base) = place_base(root) {
+        root = base;
+        references += usize::from(is_reference(root, program, state));
+    }
+    let mut path = Vec::new();
+    let exact = extend_place_path(expr, &program.union_bases, &mut path);
+    let mut origins: Vec<BorrowOrigin> = borrow_origins_from_expr(root, program, state)
+        .into_iter()
+        .filter_map(|mut origin| {
+            if let Some(held_at) = origin.field_path.take() {
+                if !held_at.iter().zip(&path).all(|(held, read)| held == read) {
+                    return None;
+                }
+                origin.field_path =
+                    held_at.get(path.len()..).filter(|rest| exact && !rest.is_empty()).map(<[String]>::to_vec);
+            }
+            Some(origin)
+        })
+        .collect();
+    // A shared borrow copied out of a value doesn't borrow that value.
+    if !is_unique_borrow(expr, program, state) {
+        for _ in 0..references {
+            leave_holder(&mut origins, program, state);
+        }
+    }
+    origins
+}
+
+/// Removes from the origins of a reference the local it points to, when that
+/// local holds all the others: a borrow read through the reference is one of
+/// those the local holds.
+fn leave_holder(origins: &mut Vec<BorrowOrigin>, program: &Program, state: &OwnershipState) {
+    let holder = origins.iter().filter(|origin| !origin.owner.is_referent()).find_map(|origin| {
+        let binding = state.binding_by_id(origin.owner.id)?;
+        let ty = binding.ty.as_ref().filter(|ty| !matches!(ty, Ty::Borrow { .. }))?;
+        let holds = |other: &BorrowOrigin| {
+            other.owner.id == Some(binding.id) || binding.borrows.iter().any(|held| held.owner.id == other.owner.id)
+        };
+        (ty_may_hold_borrow(ty, program) && origins.iter().all(holds)).then_some(binding.id)
+    });
+    if let Some(holder) = holder {
+        origins.retain(|origin| origin.owner.id != Some(holder));
+    }
+}

@@ -1,0 +1,12 @@
+use stdlib::time;
+
+fn main() {
+    let (ending, end) = channel<bool>(capacity: 1);
+    let _ = spawn {
+        let _ = end.recv();
+        time::sleep(time::Duration::millis(20 as u64));
+        print("late")
+    };
+    print("main ends");
+    let _ = ending.send(true);
+}

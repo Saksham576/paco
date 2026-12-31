@@ -1,0 +1,10 @@
+fn open(n: i64) {
+    let (tx, rx) = channel<i64>(capacity: n);
+    let _ = tx.send(1);
+    print(rx.recv().unwrap_or(0))
+}
+
+fn main() {
+    open(1);
+    open(0)
+}

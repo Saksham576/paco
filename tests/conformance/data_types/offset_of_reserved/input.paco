@@ -1,0 +1,5 @@
+module main;
+
+fn offset_of(x: i64) -> i64 { x }
+
+fn main() {}

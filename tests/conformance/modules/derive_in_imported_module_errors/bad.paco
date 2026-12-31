@@ -1,0 +1,6 @@
+module bad;
+
+pub struct Inner { x: i64 }
+
+#[derive(Eq)]
+pub struct Outer { pub inner: Inner }

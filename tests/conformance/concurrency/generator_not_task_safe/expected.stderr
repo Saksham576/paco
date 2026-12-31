@@ -1,0 +1,7 @@
+error[PACO-E0505] input.paco:31:28: `fibonacci()` cannot cross into another task: it holds a generator, which runs in the task that made it
+  note at input.paco:31:14: crosses into this task
+  note: send the items through a channel, or create the generator in the task
+error[PACO-E0505] input.paco:32:33: `own()` cannot cross into another task: it holds a generator, which runs in the task that made it
+  note at input.paco:32:14: crosses into this task
+  note: send the items through a channel, or create the generator in the task
+

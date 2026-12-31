@@ -79,6 +79,9 @@ impl Types<'_, '_> {
                 a == b && self.same_type(left, right)
             }
             (Type::Slice(left), Type::Slice(right)) => self.same_type(left, right),
+            (Type::Array(left), Type::Array(right)) => {
+                self.same_type(&left[0], &right[0]) && self.same_type(&left[1], &right[1])
+            }
             _ => left == right,
         }
     }
@@ -145,6 +148,7 @@ impl Types<'_, '_> {
         match ty {
             Type::Float(width) => width.has_arithmetic(),
             Type::Borrow { ty, .. } | Type::Slice(ty) => self.carries(ty, depth + 1),
+            Type::Array(args) => self.carries(&args[0], depth + 1),
             Type::Struct(name, args) => {
                 self.opaque_tangent(ty).is_some()
                     || self.layouts.has_struct(name)
@@ -160,6 +164,38 @@ impl Types<'_, '_> {
                 .enum_variants(name, args)
                 .iter()
                 .any(|(_, fields)| fields.iter().any(|(field, _)| self.carries(field, depth + 1))),
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` holds an array or a union whose elements or fields can
+    /// carry derivatives, which no adjoint follows.
+    pub fn is_untracked(&self, ty: &Type) -> bool {
+        self.untracked(ty, 0)
+    }
+
+    fn untracked(&self, ty: &Type, depth: usize) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match ty {
+            Type::Array(args) => self.carries(&args[0], depth + 1),
+            Type::Borrow { ty, .. } | Type::Slice(ty) => self.untracked(ty, depth + 1),
+            Type::Struct(name, args) => {
+                self.layouts.is_union(name) && self.carries(ty, depth + 1)
+                    || self.layouts.has_struct(name)
+                        && self
+                            .layouts
+                            .struct_field_list(name, args)
+                            .iter()
+                            .any(|(_, field)| self.untracked(field, depth + 1))
+            }
+            Type::Tuple(items) => items.iter().any(|item| self.untracked(item, depth + 1)),
+            Type::Enum(name, args) => self
+                .layouts
+                .enum_variants(name, args)
+                .iter()
+                .any(|(_, fields)| fields.iter().any(|(field, _)| self.untracked(field, depth + 1))),
             _ => false,
         }
     }

@@ -1,0 +1,23 @@
+module text;
+
+use stdlib::string;
+
+struct Position {
+    text: &string,
+}
+
+pub struct Cursor {
+    at: Position,
+
+    pub fn rest(&self) -> &string {
+        self.at.text
+    }
+}
+
+pub fn cursor(text: &string) -> Cursor {
+    Cursor { at: Position { text } }
+}
+
+pub fn size(cursor: Cursor) -> i64 {
+    cursor.rest().len()
+}

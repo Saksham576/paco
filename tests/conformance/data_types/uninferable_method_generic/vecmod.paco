@@ -45,7 +45,7 @@ methods<T: Numeric + Add + Copy, const D: int> T2<T, D> {
     }
 }
 
-pub struct SumPullback<T: Copy, const D: int> {
+pub struct SumPullback<T: Numeric + Add + Copy, const D: int> {
     len: i64,
     type Seed = T;
     type Gradients = T2<T, D>;

@@ -89,6 +89,7 @@ fn check_case(test: &GoldenTest) -> usize {
         let run = paco_driver::output_with_stdin(
             Command::new(input.with_extension(std::env::consts::EXE_EXTENSION))
                 .current_dir(&work)
+                .envs(&test.env)
                 .env("ASAN_OPTIONS", detect_leaks),
             &crate::conformance::stdin_of(&test.path),
         )

@@ -93,6 +93,22 @@ fn closures_round_trip_through_parse_and_fmt() {
 }
 
 #[test]
+fn arrays_round_trip_through_parse_and_fmt() {
+    let source = "const N: i64 = 4;\nstruct Mat { m: [[f32; N]; 4], one: [i64; N + 1] }\nfn main() {\n    let a: [i64; 0] = [];\n    let b = [[0.0; 4]; N];\n    let c = f<[u8; 3]>([1, 2, 3]);\n}\n";
+    let formatted = format_module(&parse_source(source), Some(source));
+    for part in ["[[f32; N]; 4]", "[i64; N + 1]", "[i64; 0] = []", "[[0.0; 4]; N]", "f<[u8; 3]>([1, 2, 3])"] {
+        assert!(formatted.contains(part), "{part}: {formatted}");
+    }
+    assert_eq!(format_module(&parse_source(&formatted), Some(&formatted)), formatted);
+}
+
+#[test]
+fn a_union_keeps_its_word_and_the_word_stays_a_name() {
+    let source = "#[repr(C)]\npub union Bits {\n    pub whole: u32,\n    real: f32,\n}\n\nfn union(a: i64) -> i64 {\n    let union = a;\n    union\n}\n";
+    assert_eq!(format_module(&parse_source(source), Some(source)), source);
+}
+
+#[test]
 fn function_types_round_trip_through_parse_and_fmt() {
     let source = "struct S { op: fn(i64) -> i64, }\nfn make(n: i64) -> fn(i64, bool) -> fn() {\n    let f: fn(Vec<fn(string) -> string>) = |v| ();\n    f\n}\n";
     let module = parse_source(source);
@@ -271,6 +287,13 @@ pub enum Color {
     Green,
 }
 
+#[allow(needless_move_self)]
+methods P {
+    pub fn first(self) -> u8 {
+        self.a
+    }
+}
+
 pub trait Grad {
     type Tangent;
 
@@ -341,4 +364,41 @@ fn main() {
 "#;
 
     assert_eq!(format_module(&parse_source(source), Some(source)), source);
+}
+
+#[test]
+fn select_arms_round_trip_through_parse_and_fmt() {
+    let source = "fn main() {\n    select {\n        v = rx.recv() => print(v),\n        _ = tx.send(Item { id: 1 }) => {\n            \
+                  stop();\n        }\n        timeout(limit) => match state {\n            _ => 1,\n        },\n        \
+                  default => {}\n    }\n}\n";
+    assert_eq!(format_module(&parse_source(source), Some(source)), source);
+}
+
+#[test]
+fn a_struct_literal_keeps_its_parentheses_only_where_the_header_needs_them() {
+    let source = "fn main() {
+    if s == (S { n: 1 }) {}
+    while (S { n: 1 }).n == f(S { n: 1 }) {}
+    match (S { n: 1 }) {
+        s if s == S { n: 1 } => S { n: 2 },
+    }
+}
+";
+    assert_eq!(format_module(&parse_source(source), Some(source)), source);
+}
+
+#[test]
+fn a_receiver_keeps_its_lifetime() {
+    let source = "struct Table {\n    rows: Vec<i64>,\n\n    fn row<'a>(&'a self, at: &i64) -> &'a i64 {\n        &self.rows[*at]\n    }\n\n    fn slot<'a>(&'a mut self, at: &i64) -> &'a mut i64 {\n        &mut self.rows[*at]\n    }\n}\n";
+    assert_eq!(format_module(&parse_source(source), Some(source)), source);
+}
+
+#[test]
+fn a_constant_keeps_its_attributes() {
+    let source = "#[deprecated(replace = \"LIMIT\")]\npub const MAX: i64 = 9;\n";
+    let mut sources = SourceMap::new();
+    let file = sources.add_file("a.paco", source);
+    let mut reporter = Reporter::new();
+    let module = parse_module(&lex(source, file, &mut reporter), &mut reporter).unwrap();
+    assert_eq!(format_module(&module, Some(source)), source);
 }

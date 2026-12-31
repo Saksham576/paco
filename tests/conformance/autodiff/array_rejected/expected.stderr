@@ -1,0 +1,2 @@
+error[PACO-E0811] input.paco:4:31: a value that carries a derivative is held in an array `[T; N]` or a union; hold it in a `[]T` or a `Vec`, or give the function a `#[derivative]`
+  note at input.paco:5:26: reached through this call in `main`

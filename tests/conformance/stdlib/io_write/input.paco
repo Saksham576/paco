@@ -15,7 +15,7 @@ fn main() {
     io::write_err(&"50%").unwrap();
     io::write_err(&" done\n").unwrap();
     io::write(&"").unwrap();
-    let mut bytes = "c\nx".as_bytes();
+    let mut bytes = "c\nx".to_bytes();
     bytes[2] = 100;
     io::write_bytes(&bytes).unwrap();
     io::write_bytes(&bytes[0..1]).unwrap();

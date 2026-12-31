@@ -6,7 +6,7 @@ fn byte_count(text: string) -> i64 {
 
 fn roundtrip(text: string) -> string {
     let bytes = text.as_bytes();
-    match string_from_bytes(&bytes, 0, bytes.len()) {
+    match string_from_bytes(bytes, 0, bytes.len()) {
         Some(back) => back,
         None => "invalid",
     }
@@ -14,7 +14,7 @@ fn roundtrip(text: string) -> string {
 
 fn split_is_rejected() -> bool {
     let bytes = "héllo".as_bytes();
-    string_from_bytes(&bytes, 0, 2).is_none() && string_from_bytes(&bytes, 3, 99).is_none()
+    string_from_bytes(bytes, 0, 2).is_none() && string_from_bytes(bytes, 3, 99).is_none()
 }
 
 fn write_into(at: i64) -> string {

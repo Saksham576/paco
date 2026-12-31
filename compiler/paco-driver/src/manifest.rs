@@ -54,6 +54,11 @@ pub struct Manifest {
     /// supports (spec: "`paco.mod` may declare the compiler versions a
     /// module supports").
     pub paco: Option<VersionRange>,
+    /// The optional `ffi` field: the dependencies allowed to contain `extern`
+    /// or `unsafe`. Each one is a key of `dependencies`.
+    pub ffi: Vec<String>,
+    /// The optional `unstable` field: the unstable features the project uses.
+    pub unstable: Vec<String>,
 }
 
 impl Manifest {
@@ -87,7 +92,9 @@ impl Manifest {
             }
             None => None,
         };
-        Ok(Manifest { module, dependencies, paco })
+        let ffi = parse_ffi(table.get("ffi"), &dependencies)?;
+        let unstable = parse_names(table.get("unstable"), "unstable")?;
+        Ok(Manifest { module, dependencies, paco, ffi, unstable })
     }
 
     pub fn read(path: &Path) -> Result<Manifest, String> {
@@ -95,6 +102,22 @@ impl Manifest {
             std::fs::read_to_string(path).map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
         Manifest::parse(&source)
     }
+}
+
+fn parse_ffi(value: Option<&toml::Value>, dependencies: &[(String, DependencySource)]) -> Result<Vec<String>, String> {
+    let ffi = parse_names(value, "ffi")?;
+    match ffi.iter().find(|entry| !dependencies.iter().any(|(path, _)| path == *entry)) {
+        Some(entry) => Err(format!("paco.mod's `ffi` field names `{entry}`, which is not in `[dependencies]`")),
+        None => Ok(ffi),
+    }
+}
+
+/// The optional `field`, an array of strings.
+fn parse_names(value: Option<&toml::Value>, field: &str) -> Result<Vec<String>, String> {
+    let Some(value) = value else { return Ok(Vec::new()) };
+    let malformed = || format!("paco.mod's `{field}` field must be an array of strings");
+    let entries = value.as_array().ok_or_else(malformed)?;
+    entries.iter().map(|entry| entry.as_str().map(str::to_string).ok_or_else(malformed)).collect()
 }
 
 fn parse_dependency_source(dependency_path: &str, value: &toml::Value) -> Result<DependencySource, String> {
@@ -465,6 +488,19 @@ mod tests {
     fn manifest_with_a_malformed_paco_field_is_a_named_error_not_a_panic() {
         let error = Manifest::parse("module = \"m\"\npaco = \"latest\"\n").unwrap_err();
         assert!(error.contains("paco"), "{error}");
+    }
+
+    #[test]
+    fn manifest_parses_the_dependencies_trusted_with_ffi() {
+        let dependencies = "[dependencies]\n\"example.com/team/gpu\" = \"v1.0.0\"\n";
+        let parse = |ffi: &str| Manifest::parse(&format!("module = \"m\"\n{ffi}\n{dependencies}"));
+        assert!(parse("").unwrap().ffi.is_empty());
+        assert_eq!(parse("ffi = [\"example.com/team/gpu\"]").unwrap().ffi, ["example.com/team/gpu"]);
+        let error = parse("ffi = [\"example.com/team\"]").unwrap_err();
+        assert!(error.contains("`example.com/team`"), "{error}");
+        for malformed in ["ffi = true", "ffi = \"example.com/team/gpu\"", "ffi = [1]"] {
+            assert!(parse(malformed).unwrap_err().contains("array of strings"), "{malformed}");
+        }
     }
 
     #[test]

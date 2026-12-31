@@ -128,6 +128,7 @@ pub(crate) fn erase_anonymous(ty: &Type) -> Type {
         Type::Struct(name, items) => Type::Struct(name.clone(), items.iter().map(erase_anonymous).collect()),
         Type::Enum(name, items) => Type::Enum(name.clone(), items.iter().map(erase_anonymous).collect()),
         Type::Tuple(items) => Type::Tuple(items.iter().map(erase_anonymous).collect()),
+        Type::Array(args) => Type::Array(args.iter().map(erase_anonymous).collect()),
         Type::Pack(items) => Type::Pack(items.iter().map(erase_anonymous).collect()),
         Type::Borrow { mutable, ty } => Type::Borrow { mutable: *mutable, ty: Box::new(erase_anonymous(ty)) },
         Type::Slice(ty) => Type::Slice(Box::new(erase_anonymous(ty))),
@@ -247,7 +248,7 @@ pub(crate) fn atoms_in(ty: &Type, out: &mut Vec<String>) {
                 }
             }
         }
-        Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Pack(items) => {
+        Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Array(items) | Type::Pack(items) => {
             items.iter().for_each(|item| atoms_in(item, out))
         }
         Type::Borrow { ty, .. } | Type::RawPointer { ty, .. } | Type::Slice(ty) => atoms_in(ty, out),
@@ -314,9 +315,11 @@ pub(crate) fn open_existentials(
     fn collect(ty: &Type, out: &mut Vec<String>) {
         match ty {
             Type::Generic(name) if dims::is_existential(name) && !out.contains(name) => out.push(name.clone()),
-            Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Pack(items) => {
-                items.iter().for_each(|item| collect(item, out))
-            }
+            Type::Struct(_, items)
+            | Type::Enum(_, items)
+            | Type::Tuple(items)
+            | Type::Array(items)
+            | Type::Pack(items) => items.iter().for_each(|item| collect(item, out)),
             Type::Borrow { ty, .. } | Type::Slice(ty) => collect(ty, out),
             _ => {}
         }
@@ -375,6 +378,7 @@ pub(crate) fn ty_has_existential(ty: &Ty) -> bool {
         Ty::Existential(..) => true,
         Ty::Generic { args, .. } | Ty::Tuple(args, _) => args.iter().any(ty_has_existential),
         Ty::Borrow { ty, .. } | Ty::Slice(ty, _) => ty_has_existential(ty),
+        Ty::Array(args, _) => args.iter().any(ty_has_existential),
         _ => false,
     }
 }
@@ -498,7 +502,7 @@ pub(crate) fn field_type(
     fn existentials(ty: &Type, out: &mut Vec<String>) {
         match ty {
             Type::Generic(name) if dims::is_existential(name) => out.push(name.clone()),
-            Type::Struct(_, items) | Type::Pack(items) | Type::Tuple(items) => {
+            Type::Struct(_, items) | Type::Pack(items) | Type::Tuple(items) | Type::Array(items) => {
                 items.iter().for_each(|item| existentials(item, out))
             }
             Type::Borrow { ty, .. } => existentials(ty, out),
@@ -607,8 +611,11 @@ pub(crate) fn set_hint(expr: &Expr, ty: Type, context: &mut FunctionContext<'_>)
             | Expr::Unary { op: UnaryOp::Neg, .. }
             | Expr::Binary { .. }
             | Expr::If { .. }
+            | Expr::Loop { .. }
             | Expr::Match { .. }
             | Expr::Tuple(..)
+            | Expr::Array(..)
+            | Expr::ArrayRepeat { .. }
             | Expr::Borrow { .. }
             | Expr::Ident(..)
             | Expr::StructLiteral { .. }
@@ -715,7 +722,7 @@ pub(crate) fn infer_intrinsic(
         })),
         _ => {
             if method == "assume_dims" {
-                require_unsafe(reporter, span, context.in_unsafe, "`assume_dims`");
+                require_unsafe(program, reporter, span, context.in_unsafe, "`assume_dims`");
             }
             let hint = take_hint(call, context);
             let target = hint.as_ref().map(|hint| match (method, hint) {
@@ -884,7 +891,7 @@ pub(crate) fn bind_witness(statement: &LetStmt, program: &Program, context: &mut
 fn mentions_dyn(ty: &Type) -> bool {
     match ty {
         Type::Dim(Dim::Dyn) => true,
-        Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Pack(items) => {
+        Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Array(items) | Type::Pack(items) => {
             items.iter().any(mentions_dyn)
         }
         Type::Borrow { ty, .. } => mentions_dyn(ty),
@@ -952,7 +959,10 @@ pub(crate) fn dyn_escape(expected: &Type, actual: &Type, program: &Program) -> O
         {
             expected_args.iter().zip(actual_args).find_map(|(expected, actual)| dyn_escape(expected, actual, program))
         }
-        (Type::Tuple(expected_args), Type::Tuple(actual_args)) if expected_args.len() == actual_args.len() => {
+        (Type::Tuple(expected_args), Type::Tuple(actual_args))
+        | (Type::Array(expected_args), Type::Array(actual_args))
+            if expected_args.len() == actual_args.len() =>
+        {
             expected_args.iter().zip(actual_args).find_map(|(expected, actual)| dyn_escape(expected, actual, program))
         }
         (Type::Struct(a, _), Type::Struct(b, _)) if a == b => {
@@ -1012,9 +1022,11 @@ pub(crate) fn fits_existential(expected: &Type, actual: &Type) -> bool {
     fn collect(ty: &Type, out: &mut Vec<String>) {
         match ty {
             Type::Generic(name) if dims::is_existential(name) => out.push(name.clone()),
-            Type::Struct(_, items) | Type::Enum(_, items) | Type::Tuple(items) | Type::Pack(items) => {
-                items.iter().for_each(|item| collect(item, out))
-            }
+            Type::Struct(_, items)
+            | Type::Enum(_, items)
+            | Type::Tuple(items)
+            | Type::Array(items)
+            | Type::Pack(items) => items.iter().for_each(|item| collect(item, out)),
             Type::Borrow { ty, .. } | Type::Slice(ty) => collect(ty, out),
             _ => {}
         }
@@ -1211,7 +1223,7 @@ pub(crate) fn solve_from_hint(
     // parameters — a plain type parameter like `Vec<T>`'s `T` needs this too.
     let unbound = params.iter().any(|param| {
         param.takes_argument()
-    } && matches!(substitutions.get(&param.name), Some(Type::Generic(name)) if name == &param.name));
+    } && matches!(substitutions.get(&param.name), Some(Type::Generic(name)) if name == &param.name || name.contains('#')));
     if !unbound {
         return;
     }

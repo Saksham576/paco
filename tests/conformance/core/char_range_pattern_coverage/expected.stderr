@@ -1,5 +1,5 @@
 error[PACO-E0402] input.paco:4:9: unreachable match arm: `'q'` is already covered
 error[PACO-E0402] input.paco:5:9: unreachable match arm: `'b'..'f'` is already covered
 error[PACO-E0402] input.paco:7:9: unreachable match arm: `'5'` is already covered
-error[PACO-E0401] input.paco:13:5: non-exhaustive match: missing `_`
+error[PACO-E0401] input.paco:13:5: non-exhaustive match: missing `'\0'..='@'`
 

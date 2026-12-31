@@ -1,0 +1,187 @@
+module main;
+
+#[repr(C)]
+struct Ints { a: i32, b: i32 }
+
+#[repr(C)]
+struct Longs { a: i64, b: i64 }
+
+#[repr(C)]
+struct Doubles { a: f64, b: f64 }
+
+#[repr(C)]
+struct Floats { a: f32, b: f32, c: f32, d: f32 }
+
+#[repr(C)]
+struct Mixed { a: i64, b: f64 }
+
+#[repr(C)]
+struct Large { a: i64, b: i64, c: i64 }
+
+#[repr(C)]
+struct Bytes { a: u8, b: u8, c: u8 }
+
+#[repr(C)]
+struct Array { v: [f32; 3] }
+
+#[repr(C)]
+struct Point { x: f32, y: f32 }
+
+#[repr(C)]
+struct Nested { at: Point, n: i32 }
+
+#[repr(C)]
+union Number { i: i64, d: f64 }
+
+#[repr(C)]
+enum Kind { Off, On }
+
+#[repr(C)]
+struct Tagged { kind: Kind, value: f64 }
+
+extern "C" {
+    fn ints_next(s: Ints) -> Ints;
+    fn ints_round(s: Ints) -> Ints;
+    fn longs_next(s: Longs) -> Longs;
+    fn longs_round(s: Longs) -> Longs;
+    fn doubles_next(s: Doubles) -> Doubles;
+    fn doubles_round(s: Doubles) -> Doubles;
+    fn floats_next(s: Floats) -> Floats;
+    fn floats_round(s: Floats) -> Floats;
+    fn mixed_next(s: Mixed) -> Mixed;
+    fn mixed_round(s: Mixed) -> Mixed;
+    fn large_next(s: Large) -> Large;
+    fn large_round(s: Large) -> Large;
+    fn bytes_next(s: Bytes) -> Bytes;
+    fn bytes_round(s: Bytes) -> Bytes;
+    fn array_next(s: Array) -> Array;
+    fn array_round(s: Array) -> Array;
+    fn nested_next(s: Nested) -> Nested;
+    fn nested_round(s: Nested) -> Nested;
+    fn number_next(s: Number) -> Number;
+    fn number_round(s: Number) -> Number;
+    fn crowded(a: i64, b: i64, c: i64, d: i64, e: i64, s: Longs, g: i64) -> i64;
+    fn crowded_round() -> i64;
+    fn full(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, s: Longs, h: i32, i: f64, j: f64, k: f64, l: f64, m: f64, n: f64, t: Floats, u: Array, o: f32, p: Bytes, q: Large) -> f64;
+    fn full_round() -> f64;
+    fn visit(f: extern "C" fn(Tagged, i32) -> Tagged, s: Tagged) -> Tagged;
+    fn doubler() -> extern "C" fn(Tagged, i32) -> Tagged;
+}
+
+pub extern "C" fn paco_ints(s: Ints) -> Ints {
+    Ints { a: s.a + 1, b: s.b + 1 }
+}
+
+pub extern "C" fn paco_longs(s: Longs) -> Longs {
+    Longs { a: s.a + 1, b: s.b + 1 }
+}
+
+pub extern "C" fn paco_doubles(s: Doubles) -> Doubles {
+    Doubles { a: s.a + 1.0, b: s.b + 1.0 }
+}
+
+pub extern "C" fn paco_floats(s: Floats) -> Floats {
+    Floats { a: s.a + 1.0, b: s.b + 1.0, c: s.c + 1.0, d: s.d + 1.0 }
+}
+
+pub extern "C" fn paco_mixed(s: Mixed) -> Mixed {
+    Mixed { a: s.a + 1, b: s.b + 1.0 }
+}
+
+pub extern "C" fn paco_large(s: Large) -> Large {
+    Large { a: s.a + 1, b: s.b + 1, c: s.c + 1 }
+}
+
+pub extern "C" fn paco_bytes(s: Bytes) -> Bytes {
+    Bytes { a: s.a + 1, b: s.b + 1, c: s.c + 1 }
+}
+
+pub extern "C" fn paco_array(s: Array) -> Array {
+    Array { v: [s.v[0] + 1.0, s.v[1] + 1.0, s.v[2] + 1.0] }
+}
+
+pub extern "C" fn paco_nested(s: Nested) -> Nested {
+    Nested { at: Point { x: s.at.x + 1.0, y: s.at.y + 1.0 }, n: s.n + 1 }
+}
+
+pub extern "C" fn paco_number(s: Number) -> Number {
+    Number { d: unsafe { s.d } + 1.0 }
+}
+
+pub extern "C" fn paco_crowded(a: i64, b: i64, c: i64, d: i64, e: i64, s: Longs, g: i64) -> i64 {
+    unsafe { crowded(a, b, c, d, e, s, g) }
+}
+
+pub extern "C" fn paco_full(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, s: Longs, h: i32, i: f64, j: f64, k: f64, l: f64, m: f64, n: f64, t: Floats, u: Array, o: f32, p: Bytes, q: Large) -> f64 {
+    unsafe { full(a, b, c, d, e, f, g, s, h, i, j, k, l, m, n, t, u, o, p, q) }
+}
+
+extern "C" fn half(s: Tagged, by: i32) -> Tagged {
+    Tagged { kind: Kind::On, value: s.value / 2.0 + by as f64 }
+}
+
+fn is_on(kind: &Kind) -> bool {
+    match kind {
+        Kind::On => true,
+        Kind::Off => false,
+    }
+}
+
+fn main() {
+    unsafe {
+        let s = ints_round(ints_next(Ints { a: 1, b: 2 }));
+        print(s.a);
+        print(s.b);
+        let s = longs_round(longs_next(Longs { a: 1, b: 2 }));
+        print(s.a);
+        print(s.b);
+        let s = doubles_round(doubles_next(Doubles { a: 1.5, b: 2.5 }));
+        print(s.a);
+        print(s.b);
+        let s = floats_round(floats_next(Floats { a: 1.5, b: 2.5, c: 3.5, d: 4.5 }));
+        print(s.a);
+        print(s.b);
+        print(s.c);
+        print(s.d);
+        let s = mixed_round(mixed_next(Mixed { a: 1, b: 2.5 }));
+        print(s.a);
+        print(s.b);
+        let s = large_round(large_next(Large { a: 1, b: 2, c: 3 }));
+        print(s.a);
+        print(s.b);
+        print(s.c);
+        let s = bytes_round(bytes_next(Bytes { a: 1, b: 2, c: 3 }));
+        print(s.a);
+        print(s.b);
+        print(s.c);
+        let s = array_round(array_next(Array { v: [1.5, 2.5, 3.5] }));
+        print(s.v[0]);
+        print(s.v[1]);
+        print(s.v[2]);
+        let s = nested_round(nested_next(Nested { at: Point { x: 1.5, y: 2.5 }, n: 3 }));
+        print(s.at.x);
+        print(s.at.y);
+        print(s.n);
+        print(number_round(number_next(Number { d: 1.5 })).d);
+
+        print(crowded(1, 2, 3, 4, 5, Longs { a: 6, b: 7 }, 8));
+        print(crowded_round());
+        print(full_round());
+
+        let s = visit(half, Tagged { kind: Kind::Off, value: 8.0 });
+        print(is_on(&s.kind));
+        print(s.value);
+        let f = doubler();
+        let by: i32 = 3;
+        let s = f(Tagged { kind: Kind::Off, value: 8.0 }, by);
+        print(is_on(&s.kind));
+        print(s.value);
+    }
+    let s = paco_large(Large { a: 1, b: 2, c: 3 });
+    print(s.a);
+    print(s.b);
+    print(s.c);
+    let s = paco_mixed(Mixed { a: 1, b: 2.5 });
+    print(s.a);
+    print(s.b);
+}

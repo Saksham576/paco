@@ -1,0 +1,21 @@
+struct Noisy {
+    name: string,
+
+    fn drop(&mut self) {
+        print("dropped " + self.name)
+    }
+}
+
+fn main() {
+    scope(|s| {
+        s.cancel();
+        let noisy = Noisy { name: "capture" };
+        let h = s.spawn(move || noisy.name == "capture");
+        match h.join() {
+            Ok(_) => print("ran"),
+            Err(p) => print(p.is_cancelled()),
+        }
+        let h = spawn { 1 };
+        print(h.join().is_err());
+    });
+}

@@ -1,0 +1,16 @@
+error[PACO-E0374] input.paco:23:36: this borrows `len` of the packed struct `Header`, and a borrowed `u32` must be at a multiple of 4
+  note: copy the field into a local first (`let len = value.len;`) and borrow the local
+error[PACO-E0374] input.paco:32:16: this borrows `len` of the packed struct `Header`, and a borrowed `u32` must be at a multiple of 4
+  note: copy the field into a local first (`let len = value.len;`) and borrow the local
+error[PACO-E0374] input.paco:33:10: this borrows `len` of the packed struct `Header`, and a borrowed `u32` must be at a multiple of 4
+  note: copy the field into a local first (`let len = value.len;`) and borrow the local
+error[PACO-E0374] input.paco:34:11: this borrows `len` of the packed struct `Header`, and a borrowed `u32` must be at a multiple of 4
+  note: copy the field into a local first (`let len = value.len;`) and borrow the local
+error[PACO-E0374] input.paco:35:11: this borrows `items` of the packed struct `Header`, and a borrowed `Vec<i64>` must be at a multiple of 8
+  note: copy the field into a local first (`let items = value.items;`) and borrow the local
+error[PACO-E0374] input.paco:36:16: this borrows `inner.count` of the packed struct `Header`, and a borrowed `u32` must be at a multiple of 4
+  note: copy the field into a local first (`let count = value.inner.count;`) and borrow the local
+error[PACO-E0374] input.paco:37:14: this borrows `items` of the packed struct `Header`, and a borrowed `Vec<i64>` must be at a multiple of 8
+  note: copy the field into a local first (`let items = value.items;`) and borrow the local
+error[PACO-E0374] input.paco:40:11: this borrows `name` of the packed struct `Header`, and a borrowed `Option<string>` must be at a multiple of 8
+  note: copy the field into a local first (`let name = value.name;`) and borrow the local

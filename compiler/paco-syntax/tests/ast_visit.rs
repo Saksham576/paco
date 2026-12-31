@@ -84,9 +84,11 @@ fn visit_reaches_module_level_and_associated_const_initializers() {
                 ty: Ty::Path(vec!["i64".to_string()], span),
                 value: Expr::Literal(Literal::Int(64), span),
                 is_pub: false,
+                attrs: Vec::new(),
                 span,
             }),
             Item::Struct(StructDecl {
+                is_union: false,
                 name: "Tensor".to_string(),
                 generics: Vec::new(),
                 fields: Vec::new(),
@@ -96,6 +98,7 @@ fn visit_reaches_module_level_and_associated_const_initializers() {
                     ty: Ty::Path(vec!["i64".to_string()], span),
                     value: Expr::Literal(Literal::Int(2), span),
                     is_pub: false,
+                    attrs: Vec::new(),
                     span,
                 }],
                 assoc_types: Vec::new(),
@@ -180,6 +183,7 @@ fn visit_walks_methods_block_functions() {
             target: Ty::Path(vec!["Point".to_string()], span),
             trait_ref: None,
             assoc_types: Vec::new(),
+            attrs: vec![],
             consts: Vec::new(),
             methods: vec![FnDecl {
                 name: "distance".to_string(),

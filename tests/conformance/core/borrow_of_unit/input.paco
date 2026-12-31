@@ -1,0 +1,19 @@
+fn see(nothing: &()) -> i64 {
+    1
+}
+
+fn main() {
+    let nothing = ();
+    print(see(&nothing));
+    print(see(&print("printed first")));
+    print(*&size_of<i64>());
+
+    // A channel that only says something happened.
+    let (tx, rx) = channel<()>(capacity: 1);
+    let _ = tx.send(());
+    print(rx.recv().is_ok());
+    let _ = tx.send(());
+    select {
+        done = rx.recv() => print(done.is_ok()),
+    }
+}

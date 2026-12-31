@@ -1,0 +1,17 @@
+struct Mat4 { m: [[f32; 4]; 4] }
+
+fn sum(xs: &[]f64) -> f64 {
+    let mut total = 0.0;
+    for x in xs { total += *x; }
+    total
+}
+
+fn main() {
+    let a = [0.0; 16];
+    print(a.len());
+    print(size_of<Mat4>());
+    let b = [1.0, 2.0, 3.0];
+    print(sum(&b));
+    let e: [i64; 3] = [1, 2, 3];
+    print(e[2]);
+}

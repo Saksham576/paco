@@ -531,6 +531,7 @@ pub(super) fn place_type(body: &Body, place: &Place, types: &Types<'_, '_>) -> T
         }
         Place::Index { base, .. } => match strip_borrow(&place_type(body, base, types)) {
             Type::Slice(elem) => (**elem).clone(),
+            Type::Array(args) => args[0].clone(),
             _ => Type::Unknown,
         },
         Place::Deref { ty, .. } => ty.clone(),
@@ -679,7 +680,7 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
             if block >= count || std::mem::replace(&mut self.reachable[block], true) {
                 continue;
             }
-            for next in successors(&self.body.blocks[block].terminator) {
+            for next in self.body.blocks[block].terminator.successors().into_iter().map(|id| id.0 as usize) {
                 stack.push(next);
             }
         }
@@ -687,7 +688,7 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
             if !self.reachable[block] {
                 continue;
             }
-            for next in successors(&self.body.blocks[block].terminator) {
+            for next in self.body.blocks[block].terminator.successors().into_iter().map(|id| id.0 as usize) {
                 if !self.preds[next].contains(&block) {
                     self.preds[next].push(block);
                 }
@@ -701,7 +702,33 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
                 self.check_block(block);
             }
         }
+        self.check_untracked();
         self.compute_needed();
+    }
+
+    /// `PACO-E0811` for the first `[T; N]` or union that carries a derivative.
+    fn check_untracked(&mut self) {
+        let body = self.body;
+        let is_untracked = |local: &Local| {
+            self.activity.is_active(*local) && self.types.is_untracked(&body.locals[local.0 as usize].ty)
+        };
+        if !(0..body.locals.len() as u32).map(Local).any(|local| is_untracked(&local)) {
+            return;
+        }
+        let assigned = (0..body.blocks.len()).filter(|block| self.reachable[*block]).find_map(|block| {
+            let index = body.blocks[block].statements.iter().position(|statement| {
+                matches!(statement, Statement::Assign(place, _) if base_local(place).as_ref().is_some_and(is_untracked))
+            })?;
+            Some(body.statement_span(block, index))
+        });
+        let span = assigned.unwrap_or_else(|| body.terminator_span(0));
+        self.error(
+            "PACO-E0811",
+            span,
+            "a value that carries a derivative is held in an array `[T; N]` or a union; hold it in a `[]T` or a `Vec`, or give \
+             the function a `#[derivative]`"
+                .to_string(),
+        );
     }
 
     fn check_block(&mut self, block: usize) {
@@ -710,6 +737,15 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
             let span = body.statement_span(block, index);
             match statement {
                 Statement::Assign(place, rvalue) => {
+                    if let Rvalue::Generator { args, .. } = rvalue
+                        && args.iter().any(|arg| self.active_operand(arg))
+                    {
+                        self.error(
+                            "PACO-E0811",
+                            span,
+                            "a value that carries a derivative is passed to an `iter fn`".to_string(),
+                        );
+                    }
                     let active = self.active_place(place);
                     if active && let Some(message) = self.unknown_pointer(place) {
                         self.error("PACO-E0811", span, message);
@@ -1216,6 +1252,7 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
             profile: body.profile,
             param_count: param_count + 1,
             extern_c: false,
+            generator_params: None,
             return_ty: body.return_ty.clone(),
             span: body.span,
             spans: Vec::new(),
@@ -1321,7 +1358,7 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
                 }
                 builder.finish(Terminator::SwitchInt { discriminant, targets: mapped, otherwise: next });
             }
-            Terminator::CallIndirect { callee, args, destination, resume } => {
+            Terminator::CallIndirect { callee, args, destination, resume, c_signature } => {
                 let mut callee = callee.clone();
                 map_operand(&mut callee, shift);
                 let mut args = args.clone();
@@ -1335,11 +1372,13 @@ impl<'j, 'l, 'a> Job<'j, 'l, 'a> {
                 if self.preds[to].len() + usize::from(to == 0) > 1 {
                     trampolines.push((next, block, to));
                 }
-                builder.finish(Terminator::CallIndirect { callee, args, destination, resume: next });
+                let c_signature = c_signature.clone();
+                builder.finish(Terminator::CallIndirect { callee, args, destination, resume: next, c_signature });
             }
             Terminator::Unreachable => {
                 builder.finish(Terminator::Unreachable);
             }
+            Terminator::Yield { .. } => unreachable!("a generator's body is only called through its address"),
         }
     }
 
@@ -1457,19 +1496,6 @@ fn raw_copy(builder: &mut Builder, target: Place, source: Place, size: u64) {
     let to = builder.temp(ptr_ty(), Rvalue::Ref { mutable: true, place: target });
     let from = builder.temp(ptr_ty(), Rvalue::Ref { mutable: false, place: source });
     builder.call("paco_ad_copy", vec![copy(to), copy(from), int(size as i64)], None);
-}
-
-fn successors(terminator: &Terminator) -> Vec<usize> {
-    match terminator {
-        Terminator::Goto(target) => vec![target.0 as usize],
-        Terminator::SwitchInt { targets, otherwise, .. } => {
-            let mut out: Vec<usize> = targets.iter().map(|(_, target)| target.0 as usize).collect();
-            out.push(otherwise.0 as usize);
-            out
-        }
-        Terminator::Call { resume, .. } | Terminator::CallIndirect { resume, .. } => vec![resume.0 as usize],
-        Terminator::Return(_) | Terminator::Unreachable => Vec::new(),
-    }
 }
 
 fn emit_pushes(builder: &mut Builder, tape: Local, saves: &[(Place, Scalar)], shift: &dyn Fn(Local) -> Local) {
@@ -1626,6 +1652,7 @@ impl Pullback {
             profile: body.profile,
             param_count,
             extern_c: false,
+            generator_params: None,
             return_ty: Type::Unit,
             span: body.span,
             spans: Vec::new(),

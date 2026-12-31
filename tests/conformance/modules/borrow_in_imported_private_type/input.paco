@@ -1,0 +1,12 @@
+module main;
+
+use text;
+
+fn dangling() -> text::Cursor {
+    let owned = "a" + "b";
+    text::cursor(&owned)
+}
+
+fn main() {
+    print(dangling().rest());
+}

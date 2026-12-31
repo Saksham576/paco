@@ -8,8 +8,71 @@ prints it.
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-12-31
+
 ### Added
 
+- `#[deprecated("why")]` and `#[deprecated(replace = "new_name")]` on a function, a
+  method, a constant, a type or a trait make each use of it the lint `deprecated`
+  (`PACO-L0005`), with the new name as a fix. `unstable = ["name"]` in `paco.mod`
+  turns on an unstable feature; using one without it is `PACO-E1008`, and an unknown
+  name is `PACO-E1009`. No feature is unstable yet
+  ([#292](https://github.com/pacolang/paco/issues/292)).
+- The release archives carry the license
+  ([#483](https://github.com/pacolang/paco/issues/483)).
+- `scope(|s| ..)` owns the tasks started in it and returns once they have ended.
+  `s.spawn(|| ..)` starts a task that may borrow what is declared outside the scope,
+  `s.limit(n)` bounds how many run at once, and `s.cancel()` and `s.deadline(d)` cancel
+  them: a cancelled task unwinds where it next waits, running its drops. `join` then
+  returns an error whose `is_cancelled()` is true, and `task::cancelled()` asks from
+  inside ([#277](https://github.com/pacolang/paco/issues/277)).
+- `PACO_BLOCKING_THREADS` caps the threads of `spawn_blocking`, 512 by default
+  ([#277](https://github.com/pacolang/paco/issues/277)).
+- A `#[repr(C)]` struct or union passes to and returns from C by value, in `extern`
+  blocks, exported functions and C function pointers, on x86-64 and ARM Linux and macOS
+  and on Windows ([#308](https://github.com/pacolang/paco/issues/308)).
+- `#[repr(C)] union Name { a: u32, b: f32 }` declares a C union. Writing a field is
+  safe, reading one needs `unsafe`, and anything a union can't hold is `PACO-E0376`
+  ([#296](https://github.com/pacolang/paco/issues/296)).
+- `[T; N]` is an array of `N` elements stored inline, with no heap allocation:
+  `[1, 2, 3]`, `[0.0; 16]`, `[[f32; 4]; 4]`, and `[T; N]` over a const generic `N`.
+  `&a` is accepted where a `&[]T` is expected, `for` iterates it, a constant index
+  outside it is a compile error, and in a `#[repr(C)]` struct it is a C array
+  ([#278](https://github.com/pacolang/paco/issues/278)).
+- Lints for a discarded `Result` (`unhandled_result`), a method that takes `self`
+  for nothing (`needless_move_self`), a constant string range that is always
+  `None` (`string_byte_boundary`), an `unsafe` block without a reason
+  (`needless_unsafe`) and arithmetic on the emulated `f16` and `bf16`
+  (`emulated_float`). `#[allow(name)]` silences a lint in the item it is on, and
+  `--deny-warnings` makes `paco check`, `build`, `run` and `test` fail on a warning
+  ([#310](https://github.com/pacolang/paco/issues/310),
+  [#478](https://github.com/pacolang/paco/issues/478)).
+- `size_of<T>()`, `align_of<T>()` and `offset_of<T>(field)` are prelude functions
+  known at compile time. `#[repr(align(N))]` raises the alignment of a struct or
+  enum, on the stack and in `Box`, `Vec`, `Rc` and the like, and
+  `#[repr(packed)]` removes a struct's padding. A bad `align` or `packed` is
+  `PACO-E0373`, as is an unknown word in `#[repr]`, which was `PACO-E0375`; a
+  borrow of a packed field that could be misaligned is `PACO-E0374`
+  ([#279](https://github.com/pacolang/paco/issues/279)).
+- Several tasks can `read` one `RwLock` at a time, and a waiting writer goes before
+  the readers that arrive after it. A panic inside the `update` of a `Mutex` or
+  `RwLock` poisons it: `read`, `update` and `replace` then panic, `set` recovers and
+  `is_poisoned` tells ([#275](https://github.com/pacolang/paco/issues/275)).
+- A stack overflow in a task prints `fatal: stack overflow in a task`
+  with the stack's size and ends the process, where it used to die of a bare signal.
+  `PACO_TASK_STACK=<bytes>` sets the size, 1 MiB by default. On Linux 6.13 and later
+  a program can have more than about 32 000 tasks at a time
+  ([#276](https://github.com/pacolang/paco/issues/276)).
+- `value(args)` calls the `call` method of a value that is not a function, with
+  any parameters ([#477](https://github.com/pacolang/paco/issues/477)).
+- Integers have `wrapping_neg`, `saturating_neg`, `checked_neg` and
+  `overflowing_neg`, and the `wrapping_*`, `checked_*` and `overflowing_*` forms
+  of `shl` and `shr` ([#476](https://github.com/pacolang/paco/issues/476)).
+- `stdlib::net` has time limits, TLS and a way to stop. `connect_timeout` bounds a
+  connection and `Stream::set_deadline` what is done on it; `Listener::close` and
+  `Stream::close` wake the tasks waiting on them; `listen_on` listens on one address;
+  and `Stream::start_tls` makes a connection a TLS one, checking the server's
+  certificate ([#513](https://github.com/pacolang/paco/issues/513)).
 - Structs, enums and tuples can be `Map` keys and `Set` elements.
   `#[derive(Hash)]` hashes a type's fields, a tuple satisfies `Eq` and `Hash` when
   its elements do, `hash` can be called on every type that satisfies `Hash`,
@@ -133,9 +196,72 @@ prints it.
   `for x in &self.a { self.b.push(*x); }` compiles. Borrow errors name the field,
   `self.b`, instead of the variable
   ([#387](https://github.com/pacolang/paco/issues/387)).
+- `select` waits. Without a `default` arm it suspends the task until a channel is
+  ready, or until a `timeout(duration)` arm's time has passed; both crashed the
+  compiler. `r = tx.send(value) => ..` is an arm too, and `value` moves only if it
+  runs ([#298](https://github.com/pacolang/paco/issues/298)).
+- `paco guide` prints how to write Paco, and `paco guide <topic>` one of its twelve
+  topics. The text is part of the compiler, so it describes the version you have
+  and needs no network. `paco new` also writes an `AGENTS.md` that sends a coding
+  agent to it ([#434](https://github.com/pacolang/paco/issues/434)).
 
 ### Changed
 
+- **Breaking:** `stdlib::numerics`, `stdlib::math` and `stdlib::blas` are the libraries
+  `github.com/pacolang/tensor`, `github.com/pacolang/math` and `github.com/pacolang/blas`,
+  and no longer ship with paco. The old import is an error that names the new one
+  (`PACO-E0901`, `PACO-E0902`), and `paco fix` rewrites a project that has it
+  ([#480](https://github.com/pacolang/paco/issues/480)).
+- The spec says what a release may change, and how the changelog announces it (§13,
+  [#292](https://github.com/pacolang/paco/issues/292)).
+- **Breaking:** when `main` returns, the program waits for the tasks still running, where
+  it used to end them without running their drops. `env::exit` still ends at once
+  ([#277](https://github.com/pacolang/paco/issues/277)).
+- **Breaking:** `join` takes the handle by value, so a second `join` is `PACO-E0501`
+  ([#277](https://github.com/pacolang/paco/issues/277)).
+- **Breaking:** a channel with a capacity below 1 is `PACO-E0372` for a constant and a
+  panic otherwise. It used to become a capacity of 1
+  ([#277](https://github.com/pacolang/paco/issues/277)).
+- An `iter fn` compiles to a state machine. A generator is one heap block, with no 1 MiB
+  stack and no context switch at each `yield`. One that yields a borrow of its own
+  locals, or of what it reaches through a `&mut`, is now a `LendingGenerator<T>`: `for`
+  and `next` drive it, and it is not an `Iter` (`PACO-E0340`). Keeping an item past the
+  following `next` read freed memory, and is `PACO-E0604`
+  ([#309](https://github.com/pacolang/paco/issues/309)).
+- **Breaking:** a `&string` is a view of the bytes, 16 bytes in size, and the methods
+  of `string` that give a part of it no longer copy. `get` takes a range,
+  `s.get(0..3)`, and returns `Option<&string>`; `trim`, `trim_start` and `trim_end`
+  return `&string`; `split` and `lines` return iterators of `&string` in place of a
+  `Vec<string>`; `as_bytes` returns `&[]u8`, and the new `to_bytes` copies. Add
+  `.clone()` where a `string` is needed and `.collect<Vec<&string>>()` where the parts
+  are indexed ([#311](https://github.com/pacolang/paco/issues/311)).
+- `+`, `==` and the orderings accept a `string` and a `&string` on either side
+  ([#311](https://github.com/pacolang/paco/issues/311)).
+- What the header of a `for` creates lives until the loop ends:
+  `for x in make().iter()` was `PACO-E0601`
+  ([#311](https://github.com/pacolang/paco/issues/311)).
+- A method's result also borrows each parameter that has the lifetime of `self`, as
+  in `fn split<'a>(&'a self, sep: &'a string) -> SplitIter`
+  ([#311](https://github.com/pacolang/paco/issues/311)).
+- **Breaking:** A `pub` function, method or field whose type mentions a private type is
+  `PACO-E0377`, and an `#[allow]` that doesn't name a lint is `PACO-E0378`
+  ([#310](https://github.com/pacolang/paco/issues/310)).
+- `paco build --release` drops the symbol table and the runtime's debug
+  information: a one-line program on x86-64 Linux goes from 5.2 MB to 0.9 MB.
+  `--symbols` keeps the symbol table, for profilers and debuggers
+  ([#437](https://github.com/pacolang/paco/issues/437)).
+- **Breaking:** A dependency that uses `extern` or `unsafe` is the error `PACO-E1010` until the
+  project lists it in the new `ffi` field of `paco.mod`. `paco fix` adds the entry
+  with the `blas` dependency
+  ([#367](https://github.com/pacolang/paco/issues/367)).
+- A task that waits for a `Mutex` or `RwLock` is suspended and leaves its worker to
+  other tasks, where it used to spin, so blocking inside `read` or `update` no longer
+  wastes a processor. `Rc`, `Cell` and `RefCell` take no lock and use no atomic
+  operation ([#275](https://github.com/pacolang/paco/issues/275)).
+- A Linux program no longer contains the functions it never calls, nor the parts of
+  the runtime only they use. The distribution has `THIRD-PARTY-NOTICES.txt`, the
+  licenses of what the runtime links into a program
+  ([#513](https://github.com/pacolang/paco/issues/513)).
 - `paco test` keeps the binary of each test file in the build cache, so a file
   whose sources didn't change isn't compiled again. Its tests always run. A file
   with many tests also compiles faster: 200 tests went from 18.9 to 3.6 seconds
@@ -154,10 +280,10 @@ prints it.
   one as `PACO-E0324`. `v[i] = x` calls `index_mut`, where it used to call
   `index`. New codes: `PACO-E0367`, `PACO-E0368` and `PACO-E0369`
   ([#274](https://github.com/pacolang/paco/issues/274)).
-- An unknown escape in a string or `char` literal, such as `"\q"` or `"\'"`, is
+- **Breaking:** An unknown escape in a string or `char` literal, such as `"\q"` or `"\'"`, is
   `PACO-E0105`. It used to lose its backslash and compile
   ([#376](https://github.com/pacolang/paco/issues/376)).
-- Reading a field that a live `&mut` borrows, or that a method's `&mut` result
+- **Breaking:** Reading a field that a live `&mut` borrows, or that a method's `&mut` result
   may point to, is `PACO-E0604`
   ([#387](https://github.com/pacolang/paco/issues/387)).
 - **Breaking:** `--json` replaces `--format`, and every command except `paco run`
@@ -170,16 +296,16 @@ prints it.
   ([#303](https://github.com/pacolang/paco/issues/303)).
 - Columns in diagnostics and panics count bytes, not characters
   ([#303](https://github.com/pacolang/paco/issues/303)).
-- A module can call the methods another module adds to a type only when it
+- **Breaking:** A module can call the methods another module adds to a type only when it
   imports that module, directly or through another import. It used to be enough
   for any module of the program to import it
   ([#366](https://github.com/pacolang/paco/issues/366)).
-- A `&mut []T` changes elements and never replaces the buffer. `*r = other` with
+- **Breaking:** A `&mut []T` changes elements and never replaces the buffer. `*r = other` with
   `r: &mut []T` is `PACO-E0307`, and so are a call of a generic function that
   assigns through a `&mut T` with `T = []X`, such as `mem::replace`, and
   `rows[0] = other` on a `Vec<[]T>`. Assign to the owner, or call `Vec::set`
   ([#351](https://github.com/pacolang/paco/issues/351)).
-- A closure borrows what it captures instead of copying it, so it can change a
+- **Breaking:** A closure borrows what it captures instead of copying it, so it can change a
   captured variable and never allocates. `move |x| ..` captures by value and has
   the new type `move fn(..) -> ..`, which can be returned, stored past its block,
   cloned and handed to a task; `fn(..) -> ..` cannot (`PACO-E0602`,
@@ -187,7 +313,7 @@ prints it.
   `move`, a function value is moved when it is passed or assigned, and calling a
   `fn` value through `&` is `PACO-E0608`. `move` is a keyword. `PACO-E0381` is
   retired ([#273](https://github.com/pacolang/paco/issues/273)).
-- `Rc`, `Arc` and the cells lend their value instead of copying it. `Rc::get` and
+- **Breaking:** `Rc`, `Arc` and the cells lend their value instead of copying it. `Rc::get` and
   `Arc::get` return `&T`, and methods and fields see through the handle:
   `names.len()`, `user.name`. `RefCell`, `Mutex` and `RwLock` have
   `read(|v| ..)`, `update(|v| ..)`, `set` and `replace`; their `get`, `lock` and
@@ -197,47 +323,47 @@ prints it.
   itself panics with `` `RefCell` is already borrowed ``. A panic inside
   `read` or `update` gives the access back
   ([#307](https://github.com/pacolang/paco/issues/307)).
-- `MIN / -1` yields `MIN` in release builds, like every other overflow; it still
+- **Breaking:** `MIN / -1` yields `MIN` in release builds, like every other overflow; it still
   panics in debug. Integer to float rounds once, so `i64 as f32` is the nearest
   `f32`. Only a `u8` converts to `char` with `as`; another number is
   `PACO-E0330`. The spec now defines division, remainder and `as`
   ([#301](https://github.com/pacolang/paco/issues/301)).
-- An `Rc`, `Cell`, `RefCell`, stored closure, generator or bare raw pointer can
+- **Breaking:** An `Rc`, `Cell`, `RefCell`, stored closure, generator or bare raw pointer can
   no longer cross into another task, in a `spawn` argument, a capture, a channel
   or a task's result (`PACO-E0505`). A generic function that spawns is checked at
   each call that instantiates it. Use `Arc` and `Mutex`. A `spawn { }` block can no
   longer capture `&self`
   ([#312](https://github.com/pacolang/paco/issues/312)).
-- `for` has three forms: `for x in &c` calls `iter` and binds `&T`,
+- **Breaking:** `for` has three forms: `for x in &c` calls `iter` and binds `&T`,
   `for x in &mut c` calls `iter_mut` and binds `&mut T`, and `for x in c` calls
   `into_iter`, binds `T` and consumes `c`. It used to copy every element twice.
   `Vec::get`, `Vec::last` and `Map::get` return a borrow; `first`, `get_mut`,
   `iter_mut`, `into_iter`, `keys`, `values` and `values_mut` are new
   ([#271](https://github.com/pacolang/paco/issues/271)).
-- A `match` that looks inside a borrow binds each payload to a borrow, `&P`
+- **Breaking:** A `match` that looks inside a borrow binds each payload to a borrow, `&P`
   through `&E` and `&mut P` through `&mut E`, instead of copying it, and keeps
   the matched value borrowed while the names are used. A `match` on a place that
   can't be moved from (`self.field` behind a borrow, `v[i]`, a captured value)
   borrows it too. Code that used a payload as a value now reads it with `*n` or
   copies it with `.clone()`. `==` on two borrows of a primitive compares the
   values ([#271](https://github.com/pacolang/paco/issues/271)).
-- The compiler no longer clones behind the program's back. Taking a non-`Copy`
+- **Breaking:** The compiler no longer clones behind the program's back. Taking a non-`Copy`
   value out of `*r`, `r.field`, `v[i]`, a borrowed `self`, a closure's capture or
   an `&x` pattern is `PACO-E0504`, including in a function's or closure's last
   expression, where it used to copy; write `.clone()` or borrow. Taking a field
   out of a temporary whose type has a `drop` is `PACO-E0503`. A `match` arm with a
   guard or an or-pattern moves what it binds and gives it back when the guard is
   false ([#271](https://github.com/pacolang/paco/issues/271)).
-- An iterator whose items borrow the iterator itself no longer satisfies the
+- **Breaking:** An iterator whose items borrow the iterator itself no longer satisfies the
   bound `Iter` (`PACO-E0340`); drive it with `for` or by calling `next`.
   `#[builtin(detached)]`, which turns that analysis off, is reserved for the
   standard library (`PACO-E0382`)
   ([#271](https://github.com/pacolang/paco/issues/271)).
-- `Eq::eq` and `Ord::cmp` take `other: &Self`. A non-`Copy` type whose method
+- **Breaking:** `Eq::eq` and `Ord::cmp` take `other: &Self`. A non-`Copy` type whose method
   takes `other` by value no longer satisfies the bound (`PACO-E0340`). A
   parameter bounded by `Numeric` or `Float` is `Copy`
   ([#271](https://github.com/pacolang/paco/issues/271)).
-- `let b = a;` moves a `&mut` binding; passing it to a call or calling a method
+- **Breaking:** `let b = a;` moves a `&mut` binding; passing it to a call or calling a method
   on it reborrows it. A call that takes a `&mut` to something that can hold a
   borrow keeps the borrows in its other arguments alive with it, so storing a
   borrow of a shorter-lived local is `PACO-E0602`
@@ -250,7 +376,7 @@ prints it.
   `Option<T>` and `Result<T, E>` derive `Copy` and are copied when their
   contents are, so `Option<i64>` no longer moves
   ([#271](https://github.com/pacolang/paco/issues/271)).
-- `int`, `uint` and `byte` are no longer type names. `int` and `uint` still
+- **Breaking:** `int`, `uint` and `byte` are no longer type names. `int` and `uint` still
   report `PACO-E0328` naming `i64` and `u64`; `byte` now reports the same code
   naming `u8`, and the stdlib spells byte buffers `[]u8`. Identifiers are
   ASCII (`PACO-E0100`), and the documentation checker rejects an `int` after a
@@ -264,9 +390,139 @@ prints it.
   with a `drop` method is `PACO-E0503`; moving through a borrow or an element
   is `PACO-E0504`
   ([#283](https://github.com/pacolang/paco/issues/283)).
+- **Breaking:** A `select` arm binds the `Result` of its operation: `v = rx.recv() => ..` gives a
+  `Result<T, RecvError>` where it gave the bare value, since a closed channel makes
+  the arm ready too. When several arms are ready, one is picked at random instead
+  of the first, and arms of different types are `PACO-E0304`
+  ([#298](https://github.com/pacolang/paco/issues/298)).
 
 ### Fixed
 
+- `Matrix<C, R>::new()` inside `Matrix<R, C>`, and any other call of an associated
+  function on the type being defined, uses the parameters it is written with and not
+  the type's own ([#610](https://github.com/pacolang/paco/issues/610)).
+- `let (a, b) = channel(..)` calls the program's own `channel`, a function or a
+  variable, when it has one. It used to crash the compiler
+  ([#556](https://github.com/pacolang/paco/issues/556)).
+- `paco test tests` and `paco test tests/x_test.paco` compile the test as
+  `paco test` does from the project's directory, so its `use` paths resolve, and a
+  file name with no directory works
+  ([#560](https://github.com/pacolang/paco/issues/560)).
+- The note of `PACO-E1006` writes the path with the separators the `use` has, `/` for a
+  directory of the project
+  ([#548](https://github.com/pacolang/paco/issues/548)).
+- `methods &T: Trait` is `PACO-E0368`, as documented, and no longer `PACO-E0310`
+  ([#559](https://github.com/pacolang/paco/issues/559)).
+- On Windows, a stack overflow in a task that `main` started always prints its
+  message. On some processors the program ended without it
+  ([#581](https://github.com/pacolang/paco/issues/581)).
+- The items of a generic iterator are copied when their type is `Copy`
+  (`I: Iter<Item = i64>`). A `for` over one counted its variable as moved after
+  one use
+  ([#546](https://github.com/pacolang/paco/issues/546)).
+- Float literals take an exponent: `1.0e9`, `2.5e-3`, `1e-6`. One too large for
+  its type is `PACO-E0329`, where it was infinity
+  ([#547](https://github.com/pacolang/paco/issues/547)).
+- Generic arguments after `dyn` (`&dyn Source<i64>`) are read, and reported as
+  `PACO-E0362` like the trait without them. They were a parse error
+  ([#549](https://github.com/pacolang/paco/issues/549)).
+- A program can declare its own `print` or `spawn_blocking`, as any other name of
+  the prelude: the call checked against the prelude's, and could run it. One with
+  the name of a function the compiler uses inside, such as `int_to_string`,
+  crashed it
+  ([#557](https://github.com/pacolang/paco/issues/557)).
+- A `match` whose integer or `char` ranges hold every value of the type, such as
+  `0..=127` and `128..=255` on a `u8`, needs no `_` arm. One that leaves a few
+  values out names them, and an arm that earlier ones cover together is reported
+  ([#558](https://github.com/pacolang/paco/issues/558)).
+- A borrow is no longer lost when the program has a type with the name of a type
+  parameter of the standard library or of another module, such as `struct T`: the
+  program compiled and read freed memory. A type parameter with the name of a type of
+  its own module is `PACO-E0317`
+  ([#563](https://github.com/pacolang/paco/issues/563)).
+- Calling a struct, an enum or a constant is `PACO-E0302` at the call, and no longer
+  crashes the compiler ([#567](https://github.com/pacolang/paco/issues/567)).
+- `paco fmt` keeps the attributes of a constant, which it used to delete
+  ([#292](https://github.com/pacolang/paco/issues/292)).
+- The borrow checker follows what an imported function (`text::first(&line)`), a
+  method called through `&dyn Trait` and a value of another module's type borrow. A
+  program could return any of them after the owner was freed. Calling a method of a
+  string literal, as in `"abc".chars()`, borrows for as long as the program runs
+  ([#555](https://github.com/pacolang/paco/issues/555)).
+- A `Copy` field of an element (`self.entries[0].id`) can be returned, passed or
+  stored. It was rejected as a move when its type was a struct
+  ([#550](https://github.com/pacolang/paco/issues/550)).
+- `break value` gives a `loop` its value, as the grammar says: `let n = loop { break 5; };`
+  ([#519](https://github.com/pacolang/paco/issues/519)).
+- A `break` or `continue` inside `spawn` or `comptime` that has no loop of its own is
+  `PACO-E0308`, also when there is a loop outside.
+- A dependency can have more than one file: those of its `src/` that declare the same
+  module as the main one were ignored ([#564](https://github.com/pacolang/paco/issues/564)).
+- Reading a `pub` field of an imported struct that also has a field of a private type is
+  no longer `PACO-E0306` ([#569](https://github.com/pacolang/paco/issues/569)).
+- A `()` argument, as in `result.unwrap_or(())`, no longer crashes the compiler
+  ([#565](https://github.com/pacolang/paco/issues/565)).
+- `needless_move_self` no longer warns about a method that passes `self` to another that
+  takes it by value ([#566](https://github.com/pacolang/paco/issues/566)).
+- A borrow that a method takes out of a string literal, as in
+  `"ThuFriSat".get(3..6).unwrap_or(&"")`, read freed memory
+  ([#574](https://github.com/pacolang/paco/issues/574)).
+- A value of a type that an imported module declares, such as `string::CharsIter`,
+  could outlive what it borrows
+  ([#555](https://github.com/pacolang/paco/issues/555)).
+- `panic` takes at most one argument and shows it as `print` does, so
+  `panic(err)` works with a struct, an enum, a tuple or a collection. It crashed
+  the compiler, and a second argument was lost
+  ([#575](https://github.com/pacolang/paco/issues/575)).
+- Deep nesting is an error instead of a crash: more than 256 brackets, blocks,
+  prefix operators, types or patterns inside one another, or more than 1024 links in
+  one chain of operators, calls or `else if`, is `PACO-E0117`
+  ([#306](https://github.com/pacolang/paco/issues/306)).
+- A block whose value is a borrow that one of its statements stored, as in
+  `{ let mut w = Vec::new(); w.push(&v); w[0] }`, lost it, so a program could read a
+  value that was changed or freed under the borrow
+  ([#580](https://github.com/pacolang/paco/issues/580)).
+- A task lets go of everything it holds, its stack included, before `join` returns.
+  A program that ended right after could be reported by a leak checker
+  ([#520](https://github.com/pacolang/paco/issues/520)).
+- An `iter fn` can be a method, with or without `self`, and can be generic, as in
+  `iter fn each(&self) -> &T`. The first had the type of one item, and both crashed the
+  compiler ([#514](https://github.com/pacolang/paco/issues/514)).
+- A borrow of a value that no variable owns, such as `&(a + b)`, `&7` or
+  `&(x as f64)`, is an error (`PACO-E0601`) when it is kept past its
+  statement. It compiled, and read freed memory. `&"text"`, or a borrow of a
+  constant string, is now valid for as long as the program runs
+  ([#553](https://github.com/pacolang/paco/issues/553)).
+- `panic(..)`, `return`, `break` and `continue` are accepted where a value of any type
+  is expected: a `let` with a type, an argument, a field, an assignment, a tuple's
+  element ([#524](https://github.com/pacolang/paco/issues/524)). Printing or borrowing
+  one, or giving it to `panic` or `match`, no longer crashes the compiler
+  ([#529](https://github.com/pacolang/paco/issues/529)).
+- Assigning to a function, a constant, a type or an enum variant is `PACO-E0307`. It
+  crashed the compiler ([#527](https://github.com/pacolang/paco/issues/527)).
+- A second function with the same name, or one with a constant's name, is
+  `PACO-E0317`. It was ignored
+  ([#528](https://github.com/pacolang/paco/issues/528)).
+- A trailing comma is accepted in struct literals, tuple types and patterns, enum
+  variants and type arguments, as it was in calls, and `paco fmt` drops it from type
+  arguments ([#517](https://github.com/pacolang/paco/issues/517)).
+- `return` with no value can be the body of a `match` arm that another follows
+  ([#518](https://github.com/pacolang/paco/issues/518)).
+- Every splice `#(..)` outside a `quote` is `PACO-E0365`. Only one in a pattern was;
+  the others crashed the compiler, were ignored, or got an error about something else
+  ([#530](https://github.com/pacolang/paco/issues/530)).
+- `return` and `?` in a closure follow the type it returns. `?` was always rejected,
+  `return None` crashed the compiler, and a `return` of another type was accepted and
+  read as the wrong one ([#537](https://github.com/pacolang/paco/issues/537)).
+- A `channel<()>`, and a borrow of any `()`, no longer crash the compiler
+  ([#512](https://github.com/pacolang/paco/issues/512)).
+- In a generic function, a value of its type parameter is no longer accepted as
+  any other type in a call or a struct literal, where a string could run as an
+  integer
+  ([#552](https://github.com/pacolang/paco/issues/552)).
+- Two empty collections in one struct literal, tuple or call each take a type of
+  their own from later uses. They were given the same one
+  ([#509](https://github.com/pacolang/paco/issues/509)).
 - A module bound to another name (`use n as q`) works everywhere its own name
   does: a call through it crashed the compiler. Two modules with the same name in
   different directories are different modules, where the second one used to be
@@ -278,6 +534,126 @@ prints it.
   crash the compiler ([#461](https://github.com/pacolang/paco/issues/461)). When
   two imported modules add the same method to one type, calling it is
   `PACO-E0369` ([#466](https://github.com/pacolang/paco/issues/466)).
+- `let x = None;` takes its type from a later use, an assignment included, as
+  `Vec::new()` does, and is `PACO-E0360` when nothing decides it. It crashed the
+  compiler, and `let mut x = None; x = Some(1);` was rejected
+  ([#394](https://github.com/pacolang/paco/issues/394)).
+- A value whose type nothing decides is `PACO-E0360` wherever it is, as in `None;`,
+  `f(None)` or `Vec::new().len()`, and a call that returns nothing can be borrowed.
+  Both crashed the compiler ([#534](https://github.com/pacolang/paco/issues/534)).
+- `TaskPanic`, `SendError` and `RecvError` can be printed, so `print(h.join())`
+  works. Printing an `Option`, a `Result` or a collection of something without
+  `display` is `PACO-E0340`; both crashed the compiler
+  ([#481](https://github.com/pacolang/paco/issues/481)).
+- A generic function can be called with a callback that never returns
+  ([#406](https://github.com/pacolang/paco/issues/406)).
+- A `match` whose first arm takes any value builds in release for every type
+  ([#493](https://github.com/pacolang/paco/issues/493)).
+- A value whose `drop` method can reach what it borrows keeps the borrow until it
+  is dropped. A local could be read, changed or moved before that, and the `drop`
+  then changed the value that had been read or read one that was gone. It is
+  `PACO-E0604`, `PACO-E0606` or `PACO-E0607`, and `PACO-E0602` when the borrowed
+  local is dropped first
+  ([#403](https://github.com/pacolang/paco/issues/403)).
+- A closure can't change what an earlier call of it left borrowed: the next call
+  read freed memory. It is `PACO-E0604`
+  ([#402](https://github.com/pacolang/paco/issues/402)).
+- `self` of a `#[derive(Copy)]` type, put in a tuple, a variant or a `Box` by a
+  method that takes `&self`, is the value and not its address
+  ([#390](https://github.com/pacolang/paco/issues/390)).
+- A generator keeps what its `iter fn` was given borrowed until it is dropped or
+  consumed. Its type showed no borrow, so a function could return one that reads
+  a local, or change a variable that the generator still used
+  ([#485](https://github.com/pacolang/paco/issues/485)).
+- A borrow through a borrowed local or a call's result is of what they point to:
+  `let inner = self.inner(); &inner.items` and `&self.inner().items` can be
+  returned, and `self.inner_mut().items.push(x)` works
+  ([#441](https://github.com/pacolang/paco/issues/441)).
+- A borrow read out of a field, an element or a call's result keeps what it points
+  to borrowed. It could be changed or freed while the copy was in use. A `mut`
+  variable no longer gives write access through a shared borrow it holds
+  (`PACO-E0307`) ([#526](https://github.com/pacolang/paco/issues/526)).
+- `paco check` on a file with a `#[bench]` function no longer says that `Bencher` is
+  not supported ([#434](https://github.com/pacolang/paco/issues/434)).
+- `paco fix` no longer prints a debug line for every call to a method named `add`,
+  `sub` or `mul` ([#365](https://github.com/pacolang/paco/issues/365)).
+- A literal or a call of a type whose parameter has the same name as one of the
+  function around it no longer mixes the two up: with `Row<const N: i64>`, a
+  function returning `Row<N + 1>` was told it returned `Row<N + 2>`
+  ([#475](https://github.com/pacolang/paco/issues/475)).
+- A constant inside a `struct`, `enum` or `methods` block can be read, as
+  `Type::NAME` or `Self::NAME` ([#473](https://github.com/pacolang/paco/issues/473)).
+- A `pub const` can be read from another module, as `module::NAME` or
+  `module::Type::NAME`. An initialiser can call a `comptime fn` directly and name a
+  constant declared further down; one that depends on itself is the new
+  `PACO-E0383`, and one that panics, such as `1 / 0`, stops the build with
+  `PACO-E0350` instead of the program ([#502](https://github.com/pacolang/paco/issues/502)).
+- `Self` works in the body of a method: as a type, in a literal, in a path and in
+  a pattern ([#503](https://github.com/pacolang/paco/issues/503)).
+- The `comptime` block that initialises a `const` can declare locals with `let`,
+  `for` and `match`, and is checked for moves and borrows like a function body. A
+  `let` in one used to be a name error or crash the compiler
+  ([#474](https://github.com/pacolang/paco/issues/474)).
+- Slices (`[]T`, `&[]T` and `&mut []T`) have `as_ptr()` and `as_mut_ptr()`,
+  returning `*const T` and `*mut T` as spec §18 shows; `as_mut_ptr()` requires a
+  mutable receiver and counts as a mutable borrow
+  ([#377](https://github.com/pacolang/paco/issues/377)).
+- A method that takes `&self` and other borrows can return a borrow: it follows
+  `self` unless a lifetime says otherwise, and `&'a self` can be written. The body
+  is now held to its signature, where it could return a borrow of another
+  parameter and the caller would free it too soon (`PACO-E0603`)
+  ([#442](https://github.com/pacolang/paco/issues/442)).
+- What `?`, `unsafe { .. }`, `select` and an overloaded operator give keeps what it
+  borrows borrowed, and a `Copy` value taken apart from one, as in
+  `let (a, b) = f()?;`, is not moved by its first use
+  ([#532](https://github.com/pacolang/paco/issues/532)).
+- A closure that names `self` in a method taking `&self` or `&mut self` reads and
+  changes the value itself. It read unrelated memory and lost every change to a field.
+  A `&mut` variable that a closure captures can also be used outside the closure,
+  before or after it: those changes were lost too
+  ([#504](https://github.com/pacolang/paco/issues/504)).
+- `*counts.get_or_insert(word, 0) += 1` is accepted: the move of `word` was counted
+  twice. `*f(x) += value` calls `f` once when the operator is a type's own `add`;
+  it called it twice. In `*f(&mut v) = value`, `value` can't change `v`, which is
+  `PACO-E0604`: the assignment could write to freed memory
+  ([#505](https://github.com/pacolang/paco/issues/505)).
+- A named argument with a name other than its parameter's is `PACO-E0384`. The name
+  was ignored, so `sub(b: 1, a: 5)` was `sub(1, 5)`
+  ([#506](https://github.com/pacolang/paco/issues/506)).
+- A slice satisfies `Display` when its elements do, and shows itself as a `Vec` does.
+  Printing one crashed the compiler, as did printing a function, `()` or a raw
+  pointer, which are `PACO-E0340`
+  ([#507](https://github.com/pacolang/paco/issues/507)).
+- A generic function can call a trait's method on a type that the program imports
+  from another module: cloning a `Vec` or an `Option` of one, or passing it to a
+  `T: Clone` function, crashed the compiler
+  ([#516](https://github.com/pacolang/paco/issues/516)).
+- An argument of a call to a closure or a function value takes the type of its
+  parameter, as an argument of a `fn` does: `f(1)` works for a `u8`, and `f(None)`,
+  `f(Vec::new())` and trait objects work too
+  ([#395](https://github.com/pacolang/paco/issues/395)).
+- `Vec::new()` returned from a function that returns an `Option` is
+  `PACO-E0302`. A value whose type was not settled yet passed as any return type
+  ([#522](https://github.com/pacolang/paco/issues/522)).
+- Code after a `return`, `break`, `continue` or a call that never returns is
+  checked like the rest. It was not checked at all, and a block whose final value
+  came after a `return`, or a `for` whose body always leaves the loop, crashed the
+  compiler
+  ([#510](https://github.com/pacolang/paco/issues/510)).
+- `#[derive(..)]` works on the types of every module of a program. In an imported
+  module it generated nothing and said nothing
+  ([#412](https://github.com/pacolang/paco/issues/412)).
+- A program can declare a type with the name of a prelude type, such as `Range`,
+  `Map` or `Mutex`, as the specification says. It crashed the compiler or was
+  reported as a mistake in the declaration
+  ([#523](https://github.com/pacolang/paco/issues/523)).
+- A struct literal inside parentheses, brackets or braces parses in the header of
+  `if`, `while`, `for` and `match`, as in `if f(S { n: 1 }) == 1 {` and
+  `match (S { n: 1 }) {`, and anywhere in a `match` guard
+  ([#484](https://github.com/pacolang/paco/issues/484)).
+- `?` works on an `Option`: it takes the value out of `Some` and returns `None`
+  from a function that returns an `Option`. It was only accepted on a `Result`
+  ([#472](https://github.com/pacolang/paco/issues/472)).
 - A file in a subdirectory of a project, such as `src/main.paco`, can import the
   dependencies that `paco.mod` declares. `paco check`, `run` and `build` only
   looked for `paco.mod` next to the file
@@ -302,6 +678,14 @@ prints it.
 - A value built from an iterator's borrows by a generic function keeps them, so the
   source cannot be changed while the value is used
   ([#163](https://github.com/pacolang/paco/issues/163)).
+- A field may have the type `I::Item`: `Option<I::Item>` in a struct, an enum or
+  under a pattern crashed the compiler. A value of another type in such a field,
+  as in `Holder { inner: 1..3, last: Some("a") }`, is `PACO-E0302`; the program
+  used to read it as an `i64`. The bounds a struct or enum puts on its parameters
+  are checked when a value is built, and an enum's also where its type is written
+  (`PACO-E0340`): `Box { v: x }` in a generic function needs the function's `T` to
+  have the bounds of `Box`'s. An iterator that keeps its next `I::Item` in a field has `Iter`'s
+  methods ([#462](https://github.com/pacolang/paco/issues/462)).
 - `self` in a tuple is the borrow the method declares, so `match (self, other)`
   binds borrows on both sides instead of the values inside `self`
   ([#378](https://github.com/pacolang/paco/issues/378)).
@@ -649,4 +1033,5 @@ Open in the First beta milestone when this release was cut:
 - The TCP API can't report an error: a busy port panics with no location
   ([#189](https://github.com/pacolang/paco/issues/189)).
 
+[0.1.0-rc.1]: https://github.com/pacolang/paco/releases/tag/v0.1.0-rc.1
 [0.1.0-beta.1]: https://github.com/pacolang/paco/releases/tag/v0.1.0-beta.1

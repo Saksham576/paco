@@ -9,19 +9,28 @@ impl Lowerer<'_> {
         receiver: &Expr,
         family: &str,
         operation: &str,
-        arg: &Expr,
+        arg: Option<&Expr>,
         width: IntWidth,
         result_ty: Type,
     ) -> Operand {
         let ty = Type::Int(width);
-        let mut operands = self.lower_operand_values([receiver, arg]).into_iter();
-        let (Some(left), Some(right)) = (operands.next(), operands.next()) else { unreachable!("two operands") };
+        let mut operands = self.lower_operand_values(std::iter::once(receiver).chain(arg)).into_iter();
+        let (left, right) = match (operands.next(), operands.next()) {
+            (Some(left), Some(right)) => (left, right),
+            // `-x` is `0 - x`, and overflows when it does.
+            (Some(value), None) => (Operand::Constant(Constant::Int(0, width)), value),
+            _ => unreachable!("a method call has a receiver"),
+        };
+        if let (true, Some(arg)) = (matches!(operation, "shl" | "shr"), arg) {
+            let Type::Int(amount_width) = self.type_of(arg) else { unreachable!("a shift amount is an integer") };
+            return self.lower_overflow_shift(left, right, family, operation, (width, amount_width), result_ty);
+        }
         if matches!(operation, "div" | "rem") {
             return self.lower_overflow_division(left, right, family, operation, width, result_ty);
         }
         let (wrapping, overflows) = match operation {
             "add" => (BinOp::WrappingAdd, BinOp::AddOverflows),
-            "sub" => (BinOp::WrappingSub, BinOp::SubOverflows),
+            "sub" | "neg" => (BinOp::WrappingSub, BinOp::SubOverflows),
             _ => (BinOp::WrappingMul, BinOp::MulOverflows),
         };
         let wrapped = self.binary(wrapping, left.clone(), right.clone(), ty.clone());
@@ -33,9 +42,36 @@ impl Lowerer<'_> {
             "overflowing" => self.with_flag(wrapped, overflowed, result_ty),
             "checked" => self.none_if(overflowed, wrapped, result_ty),
             _ => {
+                let operation = if operation == "neg" { "sub" } else { operation };
                 let bound = self.saturation_bound(operation, left, right, width);
                 self.select(overflowed, Rvalue::Use(bound), Rvalue::Use(wrapped), ty)
             }
+        }
+    }
+
+    /// `shl` and `shr`: an amount that is negative or not less than the width
+    /// overflows. Its low bits are the amount that is used.
+    fn lower_overflow_shift(
+        &mut self,
+        value: Operand,
+        amount: Operand,
+        family: &str,
+        operation: &str,
+        (width, amount_width): (IntWidth, IntWidth),
+        result_ty: Type,
+    ) -> Operand {
+        let mask = Operand::Constant(Constant::Int(width.bytes() as i64 * 8 - 1, amount_width));
+        let masked = self.binary(BinOp::BitAnd, amount.clone(), mask, Type::Int(amount_width));
+        let op = if operation == "shl" { BinOp::Shl } else { BinOp::Shr };
+        let shifted = self.binary(op, value, masked.clone(), Type::Int(width));
+        if family == "wrapping" {
+            return shifted;
+        }
+        let overflowed = self.compare(BinOp::Ne, masked, amount);
+        if family == "checked" {
+            self.none_if(overflowed, shifted, result_ty)
+        } else {
+            self.with_flag(shifted, overflowed, result_ty)
         }
     }
 

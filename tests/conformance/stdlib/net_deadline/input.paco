@@ -1,0 +1,32 @@
+use stdlib::io;
+use stdlib::net;
+use stdlib::time;
+
+fn show(result: Result<[]u8, net::NetError>) {
+    match result {
+        Ok(bytes) => print(bytes.len()),
+        Err(error) => match error.kind {
+            io::ErrorKind::TimedOut => print("timed out"),
+            _ => print(error.message),
+        },
+    }
+}
+
+fn main() {
+    let listener = net::listen_on(&"127.0.0.1", 0).unwrap();
+    let client = net::connect_timeout(&"127.0.0.1", listener.port(), time::Duration::seconds(30)).unwrap();
+    let server = listener.accept().unwrap();
+
+    server.set_deadline(time::Duration::millis(10));
+    show(server.read(64));
+    // The deadline has passed for what comes next too, data or not.
+    client.write_string(&"late").unwrap();
+    show(server.read(64));
+
+    server.clear_deadline();
+    show(server.read(64));
+
+    server.set_deadline(time::Duration::seconds(30));
+    client.write_string(&"in time").unwrap();
+    show(server.read(64));
+}

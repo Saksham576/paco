@@ -1,0 +1,108 @@
+module main;
+
+use stdlib::mem;
+
+/// Looks one item ahead of `source`.
+struct Peeking<I: Iter> {
+    source: I,
+    ahead: Option<I::Item>,
+
+    fn new(source: I) -> Peeking<I> {
+        let mut source = source;
+        let ahead = source.next();
+        Peeking { source: source, ahead: ahead }
+    }
+
+    fn peek(&self) -> Option<&I::Item> {
+        match &self.ahead {
+            Some(item) => Some(item),
+            None => None,
+        }
+    }
+
+    fn next(&mut self) -> Option<I::Item> {
+        let next = self.source.next();
+        mem::replace(&mut self.ahead, next)
+    }
+}
+
+struct Words {
+    left: i64,
+
+    fn next(&mut self) -> Option<string> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        Some("w" + self.left.to_string())
+    }
+}
+
+enum Step<I: Iter> {
+    Done,
+    Item(I::Item, I),
+    Named { rest: I, item: Option<I::Item> },
+}
+
+fn step<I: Iter>(items: I) -> Step<I> {
+    let mut items = items;
+    match items.next() {
+        Some(item) => Step::Item(item, items),
+        None => Step::Done,
+    }
+}
+
+/// `B` hands out what `A` does.
+struct Both<A: Iter, B: Iter<Item = A::Item>> {
+    a: A,
+    b: B,
+    seen: Vec<(A::Item, B::Item)>,
+}
+
+fn both(both: Both<Range<i64>, Range<i64>>) -> i64 {
+    both.seen.len()
+}
+
+fn main() {
+    let empty = Peeking { ahead: None, source: 1..3 };
+    print(empty.ahead);
+
+    let mut numbers = Peeking::new(1..5);
+    print(numbers.peek());
+    print(numbers.next());
+    print(numbers.collect<Vec<i64>>());
+
+    // A wrapper of a wrapper, with an item that has to be dropped.
+    let words = Peeking::new(Peeking::new(Words { left: 3 }).enumerate());
+    for (index, word) in words {
+        print(index);
+        print(word);
+    }
+
+    // The items borrow the vector, not the iterator.
+    let mut names = Vec::new();
+    names.push("ana");
+    names.push("bia");
+    let mut borrowed = Peeking::new(names.iter());
+    let first = borrowed.next();
+    print(borrowed.count());
+    print(first);
+
+    let stepped = step(Words { left: 2 });
+    match stepped {
+        Step::Item(item, rest) => {
+            print(item);
+            print(rest.count());
+        }
+        _ => print("done"),
+    }
+    let named = Step::Named { item: None, rest: 1..3 };
+    if let Step::Named { rest, item } = named {
+        print(item);
+        print(rest.count());
+    }
+
+    let mut seen = Vec::new();
+    seen.push((1, 2));
+    print(both(Both { a: 1..2, b: 3..4, seen: seen }));
+}

@@ -2,14 +2,14 @@
 
 use crate::ast::{
     AssocTypeDecl, Attribute, AttributeArg, BinaryOp, Block, ClosureParam, ConstDecl, EnumDecl, Expr, ExternBlock,
-    FnDecl, GenericParam, GenericParamKind, Item, Literal, MatchArm, MethodsBlock, Module, Param, Pat, QuoteBody,
-    SPLICED_LIST, SPLICED_NAME, SPLICED_VARIANT, SelectArm, Stmt, StructDecl, TraitDecl, Ty, UnaryOp, UseDecl,
-    VariantFields, base_method_name, written_name,
+    FnDecl, GenericParam, GenericParamKind, Item, Literal, MatchArm, MethodsBlock, Module, OFFSET_OF, Param, Pat,
+    QuoteBody, SPLICED_LIST, SPLICED_NAME, SPLICED_VARIANT, SelectArm, Stmt, StructDecl, TraitDecl, Ty, UnaryOp,
+    UseDecl, VariantFields, base_method_name, written_name,
 };
 use crate::defaults::is_default_block;
 use crate::escape::literal_chars;
 use crate::lex::{Comment, Token, lex, lex_with_comments};
-use crate::parse::{expr_span, is_block_like};
+use crate::parse::{is_block_like, parse_float_literal};
 use paco_diag::Reporter;
 use paco_span::Span;
 
@@ -34,7 +34,7 @@ pub fn format_module_with_comments(module: &Module, source: &str, comments: &[Co
     let file_id = comments.first().map_or(paco_span::FileId::ROOT, |comment| comment.span.file_id());
     let (tokens, output_comments) = lex_with_comments(&first, file_id, &mut check);
     if !check.has_errors()
-        && let Ok(parsed) = crate::parse::parse_module(&tokens, &mut check)
+        && let Ok(parsed) = crate::parse::parse_written_module(&tokens, &mut check)
     {
         let second = inject_comments(&first, &format_module(&parsed, Some(&first)), &output_comments);
         if second != first {
@@ -56,7 +56,7 @@ fn inject_comments(source: &str, formatted: &str, comments: &[Comment]) -> Strin
     }
     let (output_tokens, _) = lex_with_comments(formatted, file_id, &mut ignored);
     let mut parses = Reporter::new();
-    if crate::parse::parse_module(&output_tokens, &mut parses).is_err() || parses.has_errors() {
+    if crate::parse::parse_written_module(&output_tokens, &mut parses).is_err() || parses.has_errors() {
         return source.to_string();
     }
     if comments.is_empty() {
@@ -121,7 +121,7 @@ fn inject_comments(source: &str, formatted: &str, comments: &[Comment]) -> Strin
 /// an argument's label.
 fn same_meaning(source: &[Token], output: &[Token]) -> bool {
     let tree = |tokens: &[Token]| {
-        let module = crate::parse::parse_module(tokens, &mut Reporter::new()).ok()?;
+        let module = crate::parse::parse_written_module(tokens, &mut Reporter::new()).ok()?;
         Some(without_spans(&format!("{module:?}")))
     };
     let words = |tokens: &[Token]| -> Vec<String> {
@@ -159,6 +159,7 @@ fn alignment_tokens(tokens: &[Token]) -> Vec<&Token> {
                     crate::lex::TokenKind::RightParen
                         | crate::lex::TokenKind::RightBracket
                         | crate::lex::TokenKind::RightBrace
+                        | crate::lex::TokenKind::Greater
                 )
             });
         // `w: w` in a struct literal is printed as `w`.
@@ -313,11 +314,14 @@ struct Formatter<'a> {
     output: String,
     indent_level: usize,
     source: Option<&'a str>,
+    /// In the header of an `if`, `while` or `match`, outside any brackets, where
+    /// a struct literal needs parentheses of its own.
+    in_header: bool,
 }
 
 impl<'a> Formatter<'a> {
     fn new(source: Option<&'a str>) -> Self {
-        Self { output: String::new(), indent_level: 0, source }
+        Self { output: String::new(), indent_level: 0, source, in_header: false }
     }
 
     fn write(&mut self, s: &str) {
@@ -405,35 +409,48 @@ impl<'a> Formatter<'a> {
         self.write("#[");
         self.write(&attr.name);
         if !attr.args.is_empty() {
-            self.write("(");
-            for (i, arg) in attr.args.iter().enumerate() {
-                if i > 0 {
-                    self.write(", ");
-                }
-                match arg {
-                    AttributeArg::Literal(literal, span) => self.format_literal(literal, *span),
-                    AttributeArg::Path(path, _) => self.write(&written_name(&path.join("::"))),
-                    AttributeArg::Nested(nested) => self.format_attribute(nested),
-                    AttributeArg::Assign(key, path, _) => {
-                        self.write(key);
-                        self.write(" = ");
-                        self.write(&written_name(&path.join("::")));
-                    }
-                    AttributeArg::AssignLiteral(key, literal, span) => {
-                        self.write(key);
-                        self.write(" = ");
-                        self.format_literal(literal, self.assigned_span(*span));
-                    }
-                }
-            }
-            self.write(")");
+            self.format_attribute_args(&attr.args);
         }
         self.write("]");
     }
 
+    fn format_attribute_args(&mut self, args: &[AttributeArg]) {
+        self.write("(");
+        for (i, arg) in args.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            match arg {
+                AttributeArg::Literal(literal, span) => self.format_literal(literal, *span),
+                AttributeArg::Path(path, _) => self.write(&written_name(&path.join("::"))),
+                AttributeArg::Nested(nested) => self.format_attribute(nested),
+                AttributeArg::Assign(key, path, _) => {
+                    self.write(key);
+                    self.write(" = ");
+                    self.write(&written_name(&path.join("::")));
+                }
+                AttributeArg::AssignLiteral(key, literal, span) => {
+                    self.write(key);
+                    self.write(" = ");
+                    self.format_literal(literal, self.assigned_span(*span));
+                }
+                AttributeArg::Call(name, args, _) => {
+                    self.write(name);
+                    self.format_attribute_args(args);
+                }
+            }
+        }
+        self.write(")");
+    }
+
+    /// What the source has at `span`; empty when there is no source.
+    fn source_text(&self, span: Span) -> &'a str {
+        self.source.and_then(|source| source.get(span.start()..span.end())).unwrap_or_default()
+    }
+
     /// The span of `value` in an attribute's `key = value`.
     fn assigned_span(&self, span: Span) -> Span {
-        let text = self.source.and_then(|source| source.get(span.start()..span.end())).unwrap_or_default();
+        let text = self.source_text(span);
         let value = text.split_once('=').map_or(text, |(_, value)| value.trim_start());
         Span::new(span.file_id(), span.end() - value.len(), span.end())
     }
@@ -480,6 +497,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_const_decl(&mut self, const_decl: &ConstDecl) {
+        self.format_attributes(&const_decl.attrs);
         self.write_indent();
         self.format_pub(const_decl.is_pub);
         self.write("const ");
@@ -611,10 +629,15 @@ impl<'a> Formatter<'a> {
         if let Pat::Ident(ref name, _) = param.pattern {
             if name == "self" {
                 match &param.ty {
-                    Ty::Borrow { mutable, ty, .. } => {
+                    Ty::Borrow { mutable, lifetime, ty, .. } => {
                         if let Ty::Path(path, _) = &**ty {
                             if path.as_slice() == ["Self"] {
                                 self.write("&");
+                                if let Some(lifetime) = lifetime {
+                                    self.write("'");
+                                    self.write(lifetime);
+                                    self.write(" ");
+                                }
                                 if *mutable {
                                     self.write("mut ");
                                 }
@@ -642,7 +665,7 @@ impl<'a> Formatter<'a> {
         self.format_attributes(&struct_decl.attrs);
         self.write_indent();
         self.format_pub(struct_decl.is_pub);
-        self.write("struct ");
+        self.write(if struct_decl.is_union { "union " } else { "struct " });
         self.write(&struct_decl.name);
         self.format_generics(&struct_decl.generics);
         self.format_where(&struct_decl.generics);
@@ -833,6 +856,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_methods_block(&mut self, methods_block: &MethodsBlock) {
+        self.format_attributes(&methods_block.attrs);
         self.write_indent();
         self.write("methods");
         self.format_generics(&methods_block.generics);
@@ -878,9 +902,11 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_block(&mut self, block: &Block) {
-        self.write("{");
+        self.bracketed("{", "}", |f| f.format_statements(block));
+    }
+
+    fn format_statements(&mut self, block: &Block) {
         if block.stmts.is_empty() && block.tail.is_none() {
-            self.write("}");
             return;
         }
         self.newline();
@@ -898,7 +924,6 @@ impl<'a> Formatter<'a> {
 
         self.dedent();
         self.write_indent();
-        self.write("}");
     }
 
     fn format_stmt(&mut self, stmt: &Stmt, is_last: bool) {
@@ -943,6 +968,12 @@ impl<'a> Formatter<'a> {
                 self.write(&text);
             }
             Literal::Float(f) => {
+                let source = self.source_text(span);
+                if parse_float_literal(source) == Some(*f) {
+                    let source = source.to_string();
+                    self.write(&source);
+                    return;
+                }
                 let s = f.to_string();
                 if s.contains('.') || s.contains('e') || s.contains('E') {
                     self.write(&s);
@@ -959,7 +990,7 @@ impl<'a> Formatter<'a> {
     /// A string or `char` literal, in its own source text when that is
     /// available, so an escape stays as it was written.
     fn format_quoted(&mut self, value: &str, quote: char, span: Span) {
-        let source = self.source.and_then(|source| source.get(span.start()..span.end())).unwrap_or_default();
+        let source = self.source_text(span);
         if source.starts_with(quote) && literal_chars(source, quote).eq(value.chars()) {
             self.write(source);
             return;
@@ -1083,19 +1114,32 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    /// `[first; len]`, a type or a literal.
+    fn format_array(&mut self, first: impl FnOnce(&mut Self), len: &Ty) {
+        self.write("[");
+        first(self);
+        self.write("; ");
+        self.format_ty(len);
+        self.write("]");
+    }
+
+    fn format_ty_args(&mut self, args: &[Ty]) {
+        self.write("<");
+        for (i, arg) in args.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.format_ty(arg);
+        }
+        self.write(">");
+    }
+
     fn format_ty(&mut self, ty: &Ty) {
         match ty {
             Ty::Path(path, _) => self.write(&written_name(&path.join("::"))),
             Ty::Generic { path, args, .. } => {
                 self.write(&written_name(&path.join("::")));
-                self.write("<");
-                for (i, arg) in args.iter().enumerate() {
-                    if i > 0 {
-                        self.write(", ");
-                    }
-                    self.format_ty(arg);
-                }
-                self.write(">");
+                self.format_ty_args(args);
             }
             Ty::Tuple(tys, _) => {
                 self.write("(");
@@ -1111,6 +1155,7 @@ impl<'a> Formatter<'a> {
                 self.write("[]");
                 self.format_ty(inner);
             }
+            Ty::Array(args, _) => self.format_array(|this| this.format_ty(&args[0]), &args[1]),
             Ty::Borrow { mutable, lifetime, ty: inner, .. } => {
                 self.write("&");
                 if let Some(lt) = lifetime {
@@ -1127,9 +1172,12 @@ impl<'a> Formatter<'a> {
                 self.write(if *mutable { "*mut " } else { "*const " });
                 self.format_ty(inner);
             }
-            Ty::Dyn { trait_path, .. } => {
+            Ty::Dyn { trait_path, args, .. } => {
                 self.write("dyn ");
                 self.write(&trait_path.join("::"));
+                if !args.is_empty() {
+                    self.format_ty_args(args);
+                }
             }
             Ty::Fn { params, return_ty, extern_abi, is_unsafe, is_move, .. } => {
                 if *is_move {
@@ -1174,9 +1222,7 @@ impl<'a> Formatter<'a> {
                 self.format_ty(ty);
             }
             Ty::Splice(expr, _) => {
-                self.write("#(");
-                self.format_expr(expr);
-                self.write(")");
+                self.bracketed("#(", ")", |f| f.format_expr(expr));
             }
         }
     }
@@ -1184,11 +1230,35 @@ impl<'a> Formatter<'a> {
     fn format_expr_with_precedence(&mut self, expr: &Expr, parent_prec: u8) {
         let prec = expr_precedence(expr);
         if prec < parent_prec {
-            self.write("(");
-            self.format_expr(expr);
-            self.write(")");
+            self.bracketed("(", ")", |f| f.format_expr(expr));
         } else {
             self.format_expr(expr);
+        }
+    }
+
+    /// The expression before the body of an `if`, `while` or `match`.
+    fn format_header(&mut self, expr: &Expr) {
+        let outer = std::mem::replace(&mut self.in_header, true);
+        self.format_expr(expr);
+        self.in_header = outer;
+    }
+
+    /// What is printed between a pair of brackets, where a struct literal needs
+    /// no parentheses.
+    fn bracketed(&mut self, open: &str, close: &str, print: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.in_header, false);
+        self.write(open);
+        print(self);
+        self.write(close);
+        self.in_header = outer;
+    }
+
+    fn format_list(&mut self, items: &[Expr]) {
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.format_expr(item);
         }
     }
 
@@ -1210,12 +1280,14 @@ impl<'a> Formatter<'a> {
             }
             Expr::While { condition, body, .. } => {
                 self.write("while ");
-                self.format_expr(condition);
+                self.format_header(condition);
                 self.write(" ");
                 self.format_block(body);
             }
             Expr::Match { scrutinee, arms, .. } => self.format_match(scrutinee, arms),
-            Expr::Tuple(items, _) => self.format_tuple(items),
+            Expr::Tuple(items, _) => self.bracketed("(", ")", |f| f.format_list(items)),
+            Expr::Array(items, _) => self.bracketed("[", "]", |f| f.format_list(items)),
+            Expr::ArrayRepeat { value, len, .. } => self.format_array(|this| this.format_expr(value), len),
             Expr::Call { callee, type_args, args, .. } => self.format_call(callee, type_args, args),
             Expr::MethodCall { receiver, method, type_args, args, .. } => {
                 self.format_expr_with_precedence(receiver, 12);
@@ -1223,7 +1295,9 @@ impl<'a> Formatter<'a> {
                 self.write(method);
                 self.format_call_arguments(type_args, args);
             }
-            Expr::AssociatedCall { ty, function, args, span } => self.format_associated_call(ty, function, args, *span),
+            Expr::AssociatedCall { ty, function, args, called, .. } => {
+                self.format_associated_call(ty, function, args, *called)
+            }
             Expr::Binary { op, left, right, .. } => self.format_binary(op, left, right),
             Expr::Unary { op, expr, .. } => {
                 self.write(unary_op_str(op));
@@ -1277,13 +1351,14 @@ impl<'a> Formatter<'a> {
             }
             Expr::Quote(body, _) => self.format_quote(body),
             Expr::Splice(expr, _) => {
-                self.write("#(");
-                self.format_expr(expr);
-                self.write(")");
+                self.bracketed("#(", ")", |f| f.format_expr(expr));
             }
             Expr::Yield(expr, _) => {
                 self.write("yield ");
                 self.format_expr(expr);
+            }
+            Expr::StructLiteral { ty, fields, .. } if self.in_header => {
+                self.bracketed("(", ")", |f| f.format_struct_literal(ty, fields));
             }
             Expr::StructLiteral { ty, fields, .. } => self.format_struct_literal(ty, fields),
             Expr::Borrow { mutable, expr, .. } => self.format_borrow(*mutable, expr),
@@ -1292,7 +1367,7 @@ impl<'a> Formatter<'a> {
 
     fn format_if(&mut self, condition: &Expr, then_branch: &Block, else_branch: Option<&Expr>) {
         self.write("if ");
-        self.format_expr(condition);
+        self.format_header(condition);
         self.write(" ");
         self.format_block(then_branch);
         if let Some(else_br) = else_branch {
@@ -1303,21 +1378,21 @@ impl<'a> Formatter<'a> {
 
     fn format_match(&mut self, scrutinee: &Expr, arms: &[MatchArm]) {
         self.write("match ");
-        self.format_expr(scrutinee);
-        self.write(" {");
-        self.newline();
-        self.indent();
-        for arm in arms {
-            self.write_indent();
-            self.format_arm(arm);
-            if !matches!(arm.body, Expr::Block(_)) {
-                self.write(",");
+        self.format_header(scrutinee);
+        self.bracketed(" {", "}", |f| {
+            f.newline();
+            f.indent();
+            for arm in arms {
+                f.write_indent();
+                f.format_arm(arm);
+                if !matches!(arm.body, Expr::Block(_)) {
+                    f.write(",");
+                }
+                f.newline();
             }
-            self.newline();
-        }
-        self.dedent();
-        self.write_indent();
-        self.write("}");
+            f.dedent();
+            f.write_indent();
+        });
     }
 
     /// One arm without its separator; a spliced list of arms is its `#(..)`.
@@ -1334,19 +1409,15 @@ impl<'a> Formatter<'a> {
         self.format_expr(&arm.body);
     }
 
-    fn format_tuple(&mut self, items: &[Expr]) {
-        self.write("(");
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                self.write(", ");
-            }
-            self.format_expr(item);
-        }
-        self.write(")");
-    }
-
     fn format_call(&mut self, callee: &Expr, type_args: &[Ty], args: &[Expr]) {
         self.format_expr_with_precedence(callee, 12);
+        if matches!(callee, Expr::Ident(name, _) if name == OFFSET_OF)
+            && let [Expr::Literal(Literal::String(field), span)] = args
+            && !self.source_text(*span).starts_with('"')
+        {
+            self.format_call_arguments(type_args, &[Expr::Ident(field.clone(), *span)]);
+            return;
+        }
         self.format_call_arguments(type_args, args);
     }
 
@@ -1362,68 +1433,33 @@ impl<'a> Formatter<'a> {
             }
             self.write(">");
         }
-        self.write("(");
-        for (i, arg) in args.iter().enumerate() {
-            if i > 0 {
-                self.write(", ");
-            }
-            self.format_expr(arg);
-        }
-        self.write(")");
+        self.bracketed("(", ")", |f| f.format_list(args));
     }
 
-    fn format_associated_call(&mut self, ty: &Ty, function: &str, args: &[Expr], span: Span) {
+    fn format_associated_call(&mut self, ty: &Ty, function: &str, args: &[Expr], called: bool) {
         self.format_ty(ty);
         self.write("::");
         if function == SPLICED_NAME
             && let [name, rest @ ..] = args
         {
-            // `T::#(name)` and `T::#(name)()` differ only in whether the call's span outruns the splice.
             self.format_expr(name);
-            if !rest.is_empty() || span.end() > expr_span(name).end() {
-                self.write("(");
-                for (i, arg) in rest.iter().enumerate() {
-                    if i > 0 {
-                        self.write(", ");
-                    }
-                    self.format_expr(arg);
-                }
-                self.write(")");
+            if called {
+                self.bracketed("(", ")", |f| f.format_list(rest));
             }
             return;
         }
         self.write(function);
         if !args.is_empty() {
-            self.write("(");
-            for (i, arg) in args.iter().enumerate() {
-                if i > 0 {
-                    self.write(", ");
-                }
-                self.format_expr(arg);
-            }
-            self.write(")");
+            self.bracketed("(", ")", |f| f.format_list(args));
         } else {
-            let has_parens = if let Some(src) = self.source {
-                let end = span.end();
-                if end > 0 && end <= src.len() { src[..end].trim_end().ends_with(')') } else { false }
-            } else {
-                function.chars().next().is_some_and(|c| c.is_lowercase())
-            };
-
-            if has_parens {
+            if called {
                 self.write("()");
             }
         }
     }
 
     fn format_binary(&mut self, op: &BinaryOp, left: &Expr, right: &Expr) {
-        let dummy_expr = Expr::Binary {
-            op: *op,
-            left: Box::new(left.clone()),
-            right: Box::new(right.clone()),
-            span: paco_span::Span::new(paco_span::FileId::new(0), 0, 0),
-        };
-        let prec = expr_precedence(&dummy_expr);
+        let prec = binary_precedence(op);
         self.format_expr_with_precedence(left, prec);
         self.write(" ");
         self.write(bin_op_str(op));
@@ -1433,14 +1469,7 @@ impl<'a> Formatter<'a> {
 
     fn format_index(&mut self, base: &Expr, index: &[Expr]) {
         self.format_expr_with_precedence(base, 12);
-        self.write("[");
-        for (i, index_expr) in index.iter().enumerate() {
-            if i > 0 {
-                self.write(", ");
-            }
-            self.format_expr(index_expr);
-        }
-        self.write("]");
+        self.bracketed("[", "]", |f| f.format_list(index));
     }
 
     fn format_return(&mut self, val: Option<&Expr>) {
@@ -1479,31 +1508,45 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_select(&mut self, arms: &[SelectArm], default: Option<&Block>) {
-        self.write("select {");
+        self.bracketed("select {", "}", |f| {
+            f.newline();
+            f.indent();
+            for arm in arms {
+                f.write_indent();
+                if let Some(binding) = &arm.binding {
+                    f.format_pat(binding);
+                    f.write(" = ");
+                }
+                f.format_expr(&arm.operation);
+                f.format_select_body(&arm.body);
+            }
+            if let Some(def) = default {
+                f.write_indent();
+                f.write("default");
+                f.format_select_body(def);
+            }
+            f.dedent();
+            f.write_indent();
+        });
+    }
+
+    /// The parser keeps an arm's body as the tail of a block of its own.
+    fn format_select_body(&mut self, body: &Block) {
+        self.write(" => ");
+        match body.tail.as_deref() {
+            Some(tail) if body.stmts.is_empty() => {
+                self.format_expr(tail);
+                if !matches!(tail, Expr::Block(_)) {
+                    self.write(",");
+                }
+            }
+            _ => self.format_block(body),
+        }
         self.newline();
-        self.indent();
-        for arm in arms {
-            self.write_indent();
-            self.format_expr(&arm.operation);
-            self.write(" => ");
-            self.format_block(&arm.body);
-            self.newline();
-        }
-        if let Some(def) = default {
-            self.write_indent();
-            self.write("default => ");
-            self.format_block(def);
-            self.newline();
-        }
-        self.dedent();
-        self.write_indent();
-        self.write("}");
     }
 
     fn format_quote(&mut self, body: &QuoteBody) {
-        self.write("quote {");
-        self.format_quote_body(body);
-        self.write("}");
+        self.bracketed("quote {", "}", |f| f.format_quote_body(body));
     }
 
     fn format_quote_body(&mut self, body: &QuoteBody) {
@@ -1576,20 +1619,24 @@ impl<'a> Formatter<'a> {
 fn expr_precedence(expr: &Expr) -> u8 {
     match expr {
         Expr::Assign { .. } => 1,
-        Expr::Binary { op, .. } => match op {
-            BinaryOp::Or => 2,
-            BinaryOp::And => 3,
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => 4,
-            BinaryOp::BitOr => 5,
-            BinaryOp::BitXor => 6,
-            BinaryOp::BitAnd => 7,
-            BinaryOp::Shl | BinaryOp::Shr => 8,
-            BinaryOp::Add | BinaryOp::Sub => 9,
-            BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => 10,
-        },
+        Expr::Binary { op, .. } => binary_precedence(op),
         Expr::Unary { .. } | Expr::Borrow { .. } => 11,
         Expr::Cast { .. } => 10,
         _ => 12,
+    }
+}
+
+fn binary_precedence(op: &BinaryOp) -> u8 {
+    match op {
+        BinaryOp::Or => 2,
+        BinaryOp::And => 3,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => 4,
+        BinaryOp::BitOr => 5,
+        BinaryOp::BitXor => 6,
+        BinaryOp::BitAnd => 7,
+        BinaryOp::Shl | BinaryOp::Shr => 8,
+        BinaryOp::Add | BinaryOp::Sub => 9,
+        BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => 10,
     }
 }
 

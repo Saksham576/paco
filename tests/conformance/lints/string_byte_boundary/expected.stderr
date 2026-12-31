@@ -1,0 +1,8 @@
+warning[PACO-L0009] input.paco:7:11: this range is always `None`
+  note: byte 2 is inside a character
+warning[PACO-L0009] input.paco:8:11: this range is always `None`
+  note: byte 2 is inside a character
+warning[PACO-L0009] input.paco:9:11: this range is always `None`
+  note: byte 9 is past the end of the string, at 6
+warning[PACO-L0009] input.paco:10:11: this range is always `None`
+  note: byte -1 is before the start of the string

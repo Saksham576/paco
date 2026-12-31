@@ -1,0 +1,17 @@
+kept 2
+after
+drop 2
+turn 1 with 3
+turn 2 with 3
+drop 1
+sent true
+make 4
+full
+drop 4
+drop 3
+make 5
+sent
+drop 5
+drop 6
+true
+end

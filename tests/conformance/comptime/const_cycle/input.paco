@@ -1,0 +1,14 @@
+struct Tile {
+    size: i64,
+
+    const WIDTH: i64 = HEIGHT + 1;
+}
+
+const AREA: i64 = comptime { let HEIGHT = 1; HEIGHT + Tile::WIDTH };
+const HEIGHT: i64 = AREA;
+const TWICE: i64 = 2 * TWICE;
+const FINE: i64 = 1 + AREA;
+
+fn main() {
+    print(FINE);
+}

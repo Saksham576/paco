@@ -1,0 +1,7 @@
+panic at input.paco:12:27: in read
+   at <closure> (input.paco:12:27)
+   at <closure> (input.paco:12:16)
+   at read_and_panic (input.paco:12:5)
+   at <spawned task> (input.paco:24:20)
+panic at input.paco:7:24: in drop
+   at Noisy::drop (input.paco:7:24)

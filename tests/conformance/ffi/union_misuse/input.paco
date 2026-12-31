@@ -1,0 +1,19 @@
+module main;
+
+#[repr(C)]
+union Good { a: i32, b: f32 }
+
+fn main() {
+    let mut g = Good { a: 1 };
+    print(g.a);
+    g.a += 1;
+    g.b = 1.0;
+    let r = &g.a;
+    let two = Good { a: 1, b: 2.0 };
+    let none = Good {};
+    match g { _ => {} }
+    let Good { a } = g;
+    let same = g == g;
+    print(g);
+    print(unsafe { g.missing });
+}

@@ -1,0 +1,21 @@
+error[PACO-E0604] input.paco:13:5: cannot borrow `v` as mutable because it is already borrowed by `r`
+  note at input.paco:11:18: first borrow is here
+  note at input.paco:14:11: borrow is still used here
+error[PACO-E0604] input.paco:22:5: cannot borrow `v` as mutable because it is already borrowed by `r`
+  note at input.paco:20:13: first borrow is here
+  note at input.paco:23:11: borrow is still used here
+error[PACO-E0604] input.paco:29:5: cannot borrow `v` as mutable because it is already borrowed by `r`
+  note at input.paco:28:18: first borrow is here
+  note at input.paco:30:11: borrow is still used here
+error[PACO-E0604] input.paco:37:5: cannot borrow `v` as mutable because it is already borrowed by `r`
+  note at input.paco:36:18: first borrow is here
+  note at input.paco:38:11: borrow is still used here
+error[PACO-E0604] input.paco:46:5: cannot borrow `v` as mutable because it is already borrowed by `r`
+  note at input.paco:44:15: first borrow is here
+  note at input.paco:47:11: borrow is still used here
+error[PACO-E0604] input.paco:55:5: cannot borrow `v` as mutable because it is already borrowed by `copy`
+  note at input.paco:53:14: first borrow is here
+  note at input.paco:56:11: borrow is still used here
+error[PACO-E0601] input.paco:62:5: borrow of local `v` cannot outlive its owner
+  note at input.paco:63:1: `v` is dropped here
+

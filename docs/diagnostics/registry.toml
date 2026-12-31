@@ -114,13 +114,15 @@ lint = false
 message_template = "cannot infer the type of this binding (`{type}`); add a type annotation"
 severity = "error"
 explanation = """
-A call like `Vec::new()` or `Map::new()` does not say what its collection holds. An unannotated `let` \
-bound to it takes that type from the first later use that determines it: `v.push(1)`, an argument \
-of a known type, a struct field. When nothing in the function determines it, the binding's type is \
-left incomplete, shown with `_` in the message, and the compiler cannot lay the value out. The operands \
+A call like `Vec::new()` or `Map::new()` does not say what its collection holds, and `None` or `Err("bad")` \
+does not say what the other variant holds. An unannotated `let` bound to one takes that type from the first \
+later use that determines it: `v.push(1)`, an argument of a known type, a struct field, an assignment. When nothing in the function determines it, the binding's type is \
+left incomplete, shown with `_` in the message, and the compiler cannot lay the value out. An empty array \
+`[]` has no element to take a type from, so it needs an expected type (`let a: [i64; 0] = [];`). The operands \
 of a comparison complete each other (`x == Option::None`), so two that both leave the type open, as in \
-`Option::None == Option::None`, have the same problem."""
-cause = "An unannotated `let` holds a value whose generic parameter no later use determines, or neither operand of a comparison determines it."
+`Option::None == Option::None`, have the same problem. So does a value outside a `let` that nothing \
+completes, as in `None;` or `Vec::new().len()`."""
+cause = "An unannotated `let` holds a value whose generic parameter no later use determines, neither operand of a comparison determines it, or nothing around a value does."
 fix = "Annotate the binding (`let v: Vec<i64> = Vec::new();`), or use it in a way that fixes the type. Bind an operand to an annotated `let` first."
 spec_ref = "docs/design/spec.md#collection-construction"
 introduced_in = "first-beta"
@@ -150,7 +152,8 @@ A call through `dyn Trait` finds the method in a vtable and passes it only the v
 That works for a method with a `&self` or `&mut self` receiver, no type parameters, and no `Self` \
 outside the receiver. A method that takes `self` by value, has no receiver, is generic, or names \
 `Self` elsewhere needs the concrete type, which a `dyn` value does not carry; so does a trait \
-with type parameters."""
+with type parameters. `dyn Trait<Item = i64>` is rejected too: a `dyn` type can't say what an \
+associated type is."""
 cause = "`dyn Trait` names a trait with a method a vtable cannot hold, or a trait with type parameters."
 fix = "Give the method a `&self` or `&mut self` receiver and concrete types, move it to another trait, or use a generic `T: Trait` instead of `dyn`."
 spec_ref = "docs/design/spec.md#6-traits-and-implicit-interfaces"
@@ -236,14 +239,15 @@ status = "active"
 lint = false
 
 [E0365]
-message_template = "a pattern splice `#(..)` belongs inside a `quote`"
+message_template = "a splice `#(..)` belongs inside a `quote`"
 severity = "error"
 explanation = """
-`#(p)` in a pattern is a splice point of a `quote` template: when the template is evaluated, a \
-`Code` expression spelling a pattern takes its place. Ordinary code has no template to fill, so \
-the splice has nothing to stand for."""
-cause = "A `match` arm, `let` or other pattern outside a `quote { .. }` starts with `#(`."
-fix = "Write the pattern itself, or move the code into a `quote` that a `comptime` function evaluates."
+`#(expr)` is a splice point of a `quote` template: when the template is evaluated, the value of \
+the expression takes its place. Ordinary code has no template to fill, so the splice has nothing \
+to stand for. The expression inside a splice is ordinary code too, and needs a `quote` of its own \
+to hold another splice."""
+cause = "An expression, type, pattern, field or function name outside a `quote { .. }` is written `#(..)`."
+fix = "Write the code itself, or move it into a `quote` that a `comptime` function evaluates."
 spec_ref = "docs/design/spec.md#building-code-reflection-and-quote"
 introduced_in = "first-beta"
 status = "active"
@@ -395,6 +399,21 @@ introduced_in = "phase-13"
 status = "active"
 lint = false
 
+[E0117]
+message_template = "nesting is too deep"
+severity = "error"
+explanation = """
+At most 256 brackets, blocks, prefix operators, types and patterns can be open \
+inside one another, and at most 1024 links can be in one chain of operators, \
+calls or `else if`. Every pass of the compiler recurses over the program, so \
+without a limit such a program would overflow its stack."""
+cause = "Generated code usually: a long sum or a deep literal written as one expression."
+fix = "Name an inner part with `let`, move it into a function, or build the value in a loop."
+spec_ref = "docs/grammar/grammar.ebnf"
+introduced_in = "0.1.0"
+status = "active"
+lint = false
+
 [E0114]
 message_template = "a const parameter pack must be the last generic parameter"
 severity = "error"
@@ -450,9 +469,12 @@ severity = "error"
 explanation = """
 A const generic parameter takes an integer constant expression over literals \
 and const parameters, or `Dyn`; a type parameter takes a type. The argument \
-given does not fit its parameter's kind."""
-cause = "A type was written where a dimension is expected, or a constant where a type is expected."
-fix = "Pass a dimension (`768`, `N * 2`, `Dyn`, `D...`) to a const parameter and a type to a type parameter."
+given does not fit its parameter's kind. The length `N` of an array `[T; N]` is \
+such a constant too: a literal, a `const` of the module, a const parameter, or \
+arithmetic over them. It cannot be `Dyn` or negative, and an array cannot be \
+larger than 2 GiB."""
+cause = "A type was written where a dimension is expected, or a constant where a type is expected, or an array's length is not a constant that fits."
+fix = "Pass a dimension (`768`, `N * 2`, `Dyn`, `D...`) to a const parameter and a type to a type parameter. For a length known only at run time, use a `[]T` or a `Vec`."
 spec_ref = "docs/grammar/grammar.ebnf"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0020-shape-generics.md"
 introduced_in = "phase-13"
@@ -484,7 +506,8 @@ trait without type parameters when its own methods have the trait's names, \
 receivers, parameter types and return types; methods added by another module, \
 or less visible than the type, do not count. A trait with type parameters, or \
 with no required method, needs a `methods T: Trait` block. `Copy`, `Numeric` \
-and `Float` are computed by the compiler, and an iterator whose items borrow \
+and `Float` are computed by the compiler (`[value; N]` requires `Copy` of its \
+value, for every `N`), and an iterator whose items borrow \
 the iterator itself never satisfies `Iter`. The same code reports a \
 `methods T: Trait` block that does not match its trait."""
 cause = "A generic item was used with a type argument that lacks a bound its parameter requires."
@@ -802,16 +825,15 @@ status = "active"
 lint = false
 
 [E0901]
-message_template = "`use std::{module}` is deprecated; replace it with `use {library};` (the `{new_module}::` qualifier)"
-severity = "warning"
+message_template = "`use stdlib::{module}` has moved to `{library}`; replace it with `use {library};` (the `{new_module}::` qualifier)"
+severity = "error"
 explanation = """
-`std::numerics`, `std::math` and `std::blas` moved out of the compiler into their own libraries, one repository \
-per module: `github.com/pacolang/tensor` (renamed from `numerics`), `github.com/pacolang/math` and \
-`github.com/pacolang/blas`. During the transition window the old `use std::<module>` line still resolves — \
-bound to the same qualifier as before — as long as `paco.mod` declares that module's library, but is \
-deprecated: `paco fix` migrates it automatically."""
-cause = "A file writes `use std::numerics`, `use std::math` or `use std::blas`, and `paco.mod` declares that module's library."
-fix = "Run `paco fix`, or replace the `use` line with the library path yourself."
+`stdlib::numerics`, `stdlib::math` and `stdlib::blas` moved out of the compiler into their own libraries, one \
+repository per module: `github.com/pacolang/tensor` (renamed from `numerics`), `github.com/pacolang/math` and \
+`github.com/pacolang/blas`. The old path no longer resolves. `paco fix` rewrites the import, the qualifiers and \
+the calls that changed name."""
+cause = "A file writes `use stdlib::numerics`, `use stdlib::math` or `use stdlib::blas`, and its `paco.mod` declares that module's library, or it has no `paco.mod`."
+fix = "Run `paco fix`, or replace the `use` line with the library path yourself. A program with no `paco.mod` needs one first: `paco mod init <name>`."
 spec_ref = "openspec/changes/extract-domain-libraries/specs/compiler/module-loading/spec.md"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md"
 introduced_in = "extract-domain-libraries"
@@ -819,18 +841,15 @@ status = "active"
 lint = false
 
 [E0902]
-message_template = "`use std::{module}` has moved to `{library}`; add `use {library};` and run `paco get {library}`"
+message_template = "`use stdlib::{module}` has moved to `{library}`, which `paco.mod` does not declare"
 severity = "error"
 explanation = """
-`std::numerics`, `std::math` and `std::blas` moved out of the compiler into their own libraries, one repository \
-per module: `github.com/pacolang/tensor` (renamed from `numerics`), `github.com/pacolang/math` and \
-`github.com/pacolang/blas`. A project with a `paco.mod` that does not declare the moved module's library gets \
-this error, naming the replacement line and the command that adds the dependency, rather than silently \
-resolving to the old `std` file. A project with no `paco.mod` at all is unaffected by this error (it keeps \
-resolving to the old `std` file with only the `PACO-E0901` deprecation warning) — `paco.mod`'s absence is not \
-itself grounds for this diagnostic, only an explicit `paco.mod` that omits the dependency is."""
-cause = "A file writes `use std::numerics`, `use std::math` or `use std::blas`, the project has a `paco.mod`, and that `paco.mod` does not declare that module's library."
-fix = "Run `paco get`, naming the library the diagnostic points to, or run `paco fix` to do that and rewrite the `use` line."
+`stdlib::numerics`, `stdlib::math` and `stdlib::blas` moved out of the compiler into their own libraries, one \
+repository per module: `github.com/pacolang/tensor` (renamed from `numerics`), `github.com/pacolang/math` and \
+`github.com/pacolang/blas`. A project whose `paco.mod` does not declare the library gets this error. `paco fix` \
+adds the dependency and rewrites the import."""
+cause = "A file writes `use stdlib::numerics`, `use stdlib::math` or `use stdlib::blas`, and the project's `paco.mod` does not declare that module's library."
+fix = "Run `paco fix`, which adds the dependency and rewrites the `use` line, then `paco get`."
 spec_ref = "openspec/changes/extract-domain-libraries/specs/compiler/module-loading/spec.md"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md"
 introduced_in = "extract-domain-libraries"
@@ -844,10 +863,10 @@ explanation = """
 `Tensor` moved out of the compiler into its own library, `github.com/pacolang/tensor` (renamed from \
 `numerics`); the compiler itself knows no tensor type (design.md's "the compiler knows no tensor" decision). A \
 bare `Tensor`, or a `tensor::`/`numerics::` path, with no import providing it most likely means this library, \
-so the error suggests the import (and, if `paco.mod` does not declare the dependency yet, the `paco get` \
-command) rather than the compiler's ordinary "type is not supported yet" message."""
+so the error suggests the import (and, if `paco.mod` does not declare the dependency yet, the line that \
+does) rather than the compiler's ordinary "type is not supported yet" message."""
 cause = "A file names `Tensor`, bare or through a `tensor::`/`numerics::` path, and no import in that file provides it."
-fix = "Add `use github.com/pacolang/tensor;`; if `paco.mod` does not declare the dependency, run `paco get github.com/pacolang/tensor` first."
+fix = "Add `use github.com/pacolang/tensor;`; if `paco.mod` does not declare the dependency, add `\"github.com/pacolang/tensor\" = \"v0.1.0-rc.1\"` to its `[dependencies]` and run `paco get`."
 spec_ref = "openspec/changes/extract-domain-libraries/specs/compiler/module-loading/spec.md"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md"
 introduced_in = "extract-domain-libraries"
@@ -858,11 +877,11 @@ lint = false
 message_template = "module `{name}` is not imported in this file; add a `use` declaration for it"
 severity = "error"
 explanation = """
-A qualified name (`math::Matrix`) resolves only through a module this file \
+A qualified name (`io::write`) resolves only through a module this file \
 imports itself. A module that is imported by one of this file's imports lends \
 its types to the signatures that mention them, but its name is not bound here."""
 cause = "A path is qualified by a module that only another imported module brings in."
-fix = "Add `use` for that module (for example `use std::math`) to this file."
+fix = "Add `use` for that module (for example `use stdlib::io`) to this file."
 spec_ref = "docs/design/spec.md"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0012-modules-and-visibility.md"
 introduced_in = "phase-13"
@@ -938,6 +957,49 @@ spec_ref = "docs/design/spec.md#imports-bind-whole-modules"
 introduced_in = "1.0.0"
 status = "active"
 lint = false
+
+[E1010]
+message_template = "`{dependency}` uses `extern` or `unsafe`, and this project does not allow it"
+severity = "error"
+explanation = """
+`extern` and `unsafe` let a module run native code, outside what the compiler \
+can check. A project states which dependencies it trusts with that in the `ffi` \
+field of its `paco.mod`. The compiler reports a dependency that has either word in \
+a module the program imports and is not in the list, at the first one it finds. \
+Only the project's own `paco.mod` counts, not the one of a dependency. An entry \
+is a statement of trust, not a sandbox: the dependency has every privilege of the \
+program."""
+cause = "The program imports a module that contains `extern` or `unsafe`, from a dependency that `ffi` in `paco.mod` does not list."
+fix = "Read the code the diagnostic points to. If you trust the dependency to run native code, add its `[dependencies]` key to `ffi`, above the `[dependencies]` table: `ffi = [\"example.com/team/fastlib\"]`."
+spec_ref = "docs/design/spec.md#dependencies-that-run-native-code"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0018-ffi-and-unsafe.md"
+introduced_in = "#367"
+status = "active"
+lint = false
+
+[E1008]
+message_template = "`{feature}` is an unstable feature, and this project does not turn it on"
+severity = "error"
+explanation = """
+An unstable feature may change in any release, so a program that uses one can stop compiling when the compiler is updated. A project accepts that by naming the feature in the `unstable` field of its `paco.mod`. A dependency that uses one needs the entry in the project that builds the program too; the message then names the dependency."""
+cause = "The program, or a dependency of it, uses an unstable feature that `unstable` in `paco.mod` does not list. A file outside a project has no such list."
+fix = "Add the feature to `unstable`, above the `[dependencies]` table: `unstable = [\"name\"]`. Or do without the feature."
+spec_ref = "docs/design/spec.md#what-a-release-may-change"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md"
+introduced_in = "1.0.0"
+status = "active"
+
+[E1009]
+message_template = "this version of Paco has no unstable feature `{feature}`"
+severity = "error"
+explanation = """
+`unstable` in `paco.mod` lists unstable features by name. A feature leaves the list of known names when it becomes stable or is removed."""
+cause = "`unstable` has a name that this compiler doesn't know."
+fix = "Remove the name, or correct it. A feature that became stable needs no entry."
+spec_ref = "docs/design/spec.md#what-a-release-may-change"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md"
+introduced_in = "1.0.0"
+status = "active"
 
 [E0001]
 message_template = "main function was not found"
@@ -1095,7 +1157,7 @@ lint = false
 message_template = "pattern does not match the scrutinee type"
 severity = "error"
 explanation = """
-A pattern's shape must agree with the type of the value it is matched against: an enum pattern needs an enum value of that enum, a range pattern needs an integer or a `char`, and `&pat` (`&mut pat`) needs a shared (mutable) borrow `&T` (`&mut T`), whose referent it matches `pat` against."""
+A pattern's shape must agree with the type of the value it is matched against: an enum pattern needs an enum value of that enum, a range pattern needs an integer or a `char`, and `&pat` (`&mut pat`) needs a shared (mutable) borrow `&T` (`&mut T`), whose referent it matches `pat` against. A `union` matches no pattern, because nothing says which of its fields was written."""
 cause = "The pattern names a different enum, or uses an enum, range or reference pattern against a value of an incompatible type."
 fix = "Match against the scrutinee's own type: use its enum's variants, or a pattern that fits its type. Through a `&mut T`, write `&mut pat`; on an owned value, drop the `&`."
 spec_ref = "docs/design/spec.md#5-pattern-matching-and-strong-enums"
@@ -1119,8 +1181,8 @@ lint = false
 message_template = "{construct} have incompatible types: {first} and {second}"
 severity = "error"
 explanation = """
-An `if`/`else` or a `match` used as a value must produce one type. Every branch or arm is joined to a single result type."""
-cause = "Two branches (or arms) evaluate to types that cannot be unified."
+An `if`/`else` or a `match` used as a value must produce one type. Every branch or arm is joined to a single result type, and so are the `break`s of a `loop`."""
+cause = "Two branches (or arms, or `break`s) evaluate to types that cannot be unified."
 fix = "Make every branch produce the same type, converting explicitly where needed."
 spec_ref = "docs/design/spec.md#5-pattern-matching-and-strong-enums"
 introduced_in = "phase-2"
@@ -1155,8 +1217,8 @@ lint = false
 message_template = "cannot mutate immutable `{name}`"
 severity = "error"
 explanation = """
-Mutability belongs to the binding. Assigning to a binding, taking `&mut` of it, or calling a `&mut self` method on it requires `let mut`. A `&mut []T` changes elements and never replaces the buffer it views: `*r = other` through one is rejected, also in a generic function called with a `[]T`."""
-cause = "The binding (or the place behind it) was declared without `mut`, or a `[]T` was replaced through a `&mut` borrow of it."
+Mutability belongs to the binding. Assigning to a binding, taking `&mut` of it, or calling a `&mut self` method on it requires `let mut`. A shared borrow in a field or an element is never written through, even when the binding is `mut`. A `&mut []T` changes elements and never replaces the buffer it views: `*r = other` through one is rejected, also in a generic function called with a `[]T`. A function, a constant, a type and an enum variant are not bindings, and nothing can be assigned to their names."""
+cause = "The binding (or the place behind it) was declared without `mut`, a `[]T` was replaced through a `&mut` borrow of it, or the name assigned to is not a variable."
 fix = "Declare the binding with `let mut`, or borrow it mutably from a mutable owner. To replace a `[]T`, assign to its owner, or call `Vec::set` for an element."
 spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0002-mutability.md"
@@ -1168,9 +1230,9 @@ lint = false
 message_template = "{keyword} cannot be used outside of a loop"
 severity = "error"
 explanation = """
-`break` and `continue` transfer control within the innermost enclosing `loop`, `while` or `for`. Outside a loop they have no target."""
-cause = "`break` or `continue` appears in code that is not inside a loop body."
-fix = "Remove it, or restructure the code so it sits inside the loop it refers to; use `return` to leave a function."
+`break` and `continue` transfer control within the innermost enclosing `loop`, `while` or `for`. Outside a loop they have no target. `break value` needs a `loop`: a `while` or a `for` can end without a `break`, so it has no value to give."""
+cause = "`break` or `continue` appears in code that is not inside a loop body, or `break value` appears in a `while` or a `for`."
+fix = "For a value, use a `loop`, or assign to a variable declared before the loop. Otherwise remove it, or restructure the code so it sits inside the loop it refers to; use `return` to leave a function."
 spec_ref = "docs/design/spec.md#2-basic-syntax-and-mental-model"
 introduced_in = "phase-2"
 status = "active"
@@ -1252,12 +1314,13 @@ status = "active"
 lint = false
 
 [E0317]
-message_template = "duplicate constant `{name}`"
+message_template = "duplicate {kind} `{name}`"
 severity = "error"
 explanation = """
-Each `const` name is declared once per module."""
-cause = "Two `const` declarations in the same module share a name."
-fix = "Rename or remove one of the constants."
+The functions and constants of a module share one set of names, so that a use of a name means \
+one thing. Each name is declared once per module, and an associated constant once per type."""
+cause = "Two functions, two constants, or a function and a constant in the same module share a name."
+fix = "Rename or remove one of them. To give several types a function of the same name, write it as a method."
 spec_ref = "docs/design/spec.md#17-constants-and-compile-time-values"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0008-constants.md"
 introduced_in = "phase-6"
@@ -1268,9 +1331,9 @@ lint = false
 message_template = "const initializer is not evaluable at compile time"
 severity = "error"
 explanation = """
-A `const` is evaluated during compilation and has no address, so its initializer may only use literals, other constants and operators on them."""
-cause = "The initializer calls a function, reads a variable, or uses another construct that needs run time."
-fix = "Use a compile-time expression, or make the value a `let` binding inside a function."
+A `const` is evaluated during compilation and has no address, so its initializer may only use literals, other constants, operators on them, calls of a `comptime fn` and `comptime` blocks."""
+cause = "The initializer calls a function that isn't a `comptime fn`, reads a variable, or uses another construct that needs run time."
+fix = "Put the expression in a `comptime` block, or make the value a `let` binding inside a function."
 spec_ref = "docs/design/spec.md#17-constants-and-compile-time-values"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0008-constants.md"
 introduced_in = "phase-6"
@@ -1314,12 +1377,13 @@ status = "active"
 lint = false
 
 [E0322]
-message_template = "`?` requires a `Result<T, E>` operand, found {found}"
+message_template = "`?` requires a `Result<T, E>` or `Option<T>` operand, found {found}"
 severity = "error"
 explanation = """
-`?` unwraps an `Ok` value or returns early with the `Err`. It is defined only for `Result`."""
-cause = "The operand of `?` is not a `Result`."
-fix = "Apply `?` to a `Result`, or handle the value with `match`."
+`?` unwraps an `Ok` or `Some` value, or returns early with the `Err` or `None`. It is defined only for \
+`Result` and `Option`."""
+cause = "The operand of `?` is neither a `Result` nor an `Option`."
+fix = "Apply `?` to a `Result` or an `Option`, or use the value as it is."
 spec_ref = "docs/design/spec.md#4-explicit-errors-and-absence"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0005-error-handling.md"
 introduced_in = "phase-4"
@@ -1327,12 +1391,13 @@ status = "active"
 lint = false
 
 [E0323]
-message_template = "`?` can only be used in a function returning `Result<U, E>`"
+message_template = "`?` on {operand} can only be used in a function returning `{required}`"
 severity = "error"
 explanation = """
-`?` may return early with an `Err`, so the enclosing function must itself return a `Result`."""
-cause = "`?` is used in a function whose return type is not `Result`."
-fix = "Change the function to return `Result<U, E>`, or handle the error with `match`."
+`?` may return early with an `Err` or a `None`, so the enclosing function must itself return a `Result` \
+or an `Option`, the same one as the operand. `?` never turns one into the other."""
+cause = "`?` is used in a function whose return type is not the operand's kind, `Result` or `Option`."
+fix = "Change the return type, convert the operand with `ok_or(err)` or `ok()`, or handle it with `match`."
 spec_ref = "docs/design/spec.md#4-explicit-errors-and-absence"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0005-error-handling.md"
 introduced_in = "phase-4"
@@ -1358,7 +1423,7 @@ lint = false
 message_template = "{what} requires an `unsafe` block"
 severity = "error"
 explanation = """
-Calling a foreign function, dereferencing a raw pointer and other operations the compiler cannot check must be written inside `unsafe { }`."""
+Calling a foreign function or an `unsafe fn`, dereferencing a raw pointer and reading a field of a `union` are operations the compiler cannot check, so they must be written inside `unsafe { }`."""
 cause = "An unchecked operation appears outside an `unsafe` block."
 fix = "Wrap the operation in `unsafe { ... }` after confirming its safety conditions hold."
 spec_ref = "docs/design/spec.md#18-foreign-function-interface"
@@ -1384,9 +1449,9 @@ lint = false
 message_template = "malformed `select`"
 severity = "error"
 explanation = """
-A `select` needs at least one arm, and an arm that binds a received value must bind it to a plain identifier."""
-cause = "The `select` has no arms, or an arm's binding target is not an identifier."
-fix = "Add at least one `.recv()` arm and bind received values to identifiers."
+A `select` needs at least one arm. Each waits for a channel's `recv()` or `send(value)`, or is `timeout(duration)` or `default`. `default` means the `select` never waits, so it does not go with `timeout`, and one `timeout` is enough."""
+cause = "The `select` has no arms, an arm waits for something else, or it has two `timeout` arms or a `timeout` and a `default`."
+fix = "Wait for `rx.recv()`, `tx.send(value)` or `timeout(duration)`, and keep one of `timeout` and `default`."
 spec_ref = "docs/design/spec.md#8-concurrency-tasks-generators-and-channels"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0017-tasks-and-channels.md"
 introduced_in = "phase-8"
@@ -1409,8 +1474,8 @@ lint = false
 message_template = "integer literal `{value}` does not fit in `{type_name}`"
 severity = "error"
 explanation = """
-An integer literal must be representable in the type it is given; the compiler never truncates a literal silently. A literal past `u64::MAX` fits no integer type. The same holds for the value of an enum variant under `#[repr(C)]` (an `i32`) or an integer `#[repr]`."""
-cause = "The literal, or the variant's value, is outside the range of its integer type."
+An integer literal must be representable in the type it is given; the compiler never truncates a literal silently. A literal past `u64::MAX` fits no integer type. A float literal that would round to infinity in its type is an error too. The same holds for the value of an enum variant under `#[repr(C)]` (an `i32`) or an integer `#[repr]`."""
+cause = "The literal, or the variant's value, is outside the range of its type."
 fix = "Use a value within range, or a wider type."
 spec_ref = "docs/design/spec.md#9-ergonomics--performance"
 introduced_in = "phase-6"
@@ -1431,12 +1496,14 @@ status = "active"
 lint = false
 
 [E0331]
-message_template = "invalid slice index"
+message_template = "invalid slice or array index"
 severity = "error"
 explanation = """
 A `[]T` is indexed with exactly one `i64`, or borrowed over a `Range<i64>`:
-`&buf[a..b]` is a `&[]T` and `&mut buf[a..b]` a `&mut []T`."""
-cause = "A slice was indexed with several indices or with an index of another type, or a range of it was used without `&` or `&mut`."
+`&buf[a..b]` is a `&[]T` and `&mut buf[a..b]` a `&mut []T`. An array `[T; N]` is
+indexed the same way, and since its length is known, a constant index outside
+`0..N` is an error at compile time instead of a panic."""
+cause = "A slice or array was indexed with several indices or with an index of another type, a range of it was used without `&` or `&mut`, or a constant index is outside an array."
 fix = "Index with a single `i64`, converting with `as` if needed, and write `&` or `&mut` before a range."
 spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
 introduced_in = "phase-6"
@@ -1487,13 +1554,61 @@ introduced_in = "phase-6"
 status = "active"
 lint = false
 
+[E0370]
+message_template = "C passes no array by value: pass `*const {type}` or `*mut {type}` instead of `{array}`"
+severity = "error"
+explanation = """
+In C an array parameter is a pointer to the first element, and a function cannot return an array. A `[T; N]` in a signature that crosses to C has no C type to match. Inside a `#[repr(C)]` struct a `[T; N]` field is an ordinary C array."""
+cause = "An `extern` function, an exported `extern \"C\" fn` or an `extern \"C\" fn` pointer type takes or returns a `[T; N]`."
+fix = "Take a raw pointer to the element and pass `a.as_ptr()` or `a.as_mut_ptr()`, or put the array in a `#[repr(C)]` struct and pass a pointer to that."
+spec_ref = "docs/design/spec.md#18-foreign-function-interface"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
 [E0371]
 message_template = "`{type}` cannot be passed to C by value; pass `*const {type}` or `*mut {type}`"
 severity = "error"
 explanation = """
-How C passes a struct by value depends on the target, its size and its fields, and Paco does not implement those rules. Passing one anyway would let each side read the other's registers or stack wrongly, with no error. A signature that crosses to C therefore takes only integers, `f32`, `f64`, `bool`, raw pointers, `extern "C" fn` pointers, and enums with a `#[repr]`."""
+A signature that crosses to C takes integers, `f32`, `f64`, `bool`, raw pointers, `extern "C" fn` pointers, enums with a `#[repr]`, and `#[repr(C)]` structs and unions made of these. C has no way to receive anything else: each side would read the other's registers or stack wrongly, with no error. A struct that is empty, `packed` or has an `align(N)` is left out because C compilers disagree on how to pass it."""
 cause = "An `extern` function, an exported `extern \"C\" fn` or an `extern \"C\" fn` pointer type takes or returns another type by value."
-fix = "Pass a pointer to a `#[repr(C)]` struct, through a small C wrapper if the library takes the struct by value. Give an enum without payloads a `#[repr]`."
+fix = "Give the struct a `#[repr(C)]`, or an enum without payloads a `#[repr]`, if C declares it that way. Otherwise pass a pointer."
+spec_ref = "docs/design/spec.md#18-foreign-function-interface"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0372]
+message_template = "the capacity of a channel must be at least 1, found {value}"
+severity = "error"
+explanation = """
+`channel<T>(capacity: n)` makes a queue of `n` values: `send` waits while it is full. A queue that holds nothing would never let a value through, so `n` is at least 1. A capacity the compiler can't compute is checked when the channel is made, and one below 1 panics with `channel capacity must be at least 1`."""
+cause = "The `capacity` of a `channel` is a constant below 1."
+fix = "Write a capacity of 1 or more. With a capacity of 1, `send` waits until the value before it has been received."
+spec_ref = "docs/design/spec.md#8-concurrency-and-parallelism"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0373]
+message_template = "unknown representation `{name}`; use `C`, `packed`, `align(N)`, or an integer type on an enum"
+severity = "error"
+explanation = """
+`#[repr(align(N))]` raises the alignment of a struct or enum to `N`, a power of two between 1 and 4096 written as a literal. `#[repr(packed)]` removes a struct's padding by giving every field alignment 1, so it contradicts `align(N)`, both on the struct and on a type one of its fields holds. An enum has no fields to pack."""
+cause = "A `#[repr]` has an unknown word, an `align` whose argument is not a power of two in range, or a `packed` on an enum, beside an `align(N)` or around a field that has one."
+fix = "Write `C`, an integer type, `packed` or `align(N)` with a power of two up to 4096, and keep only one of `packed` and `align(N)`."
+spec_ref = "docs/design/spec.md#18-foreign-function-interface"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0374]
+message_template = "this borrows `{field}` of the packed struct `{type}`, and a borrowed `{field_type}` must be at a multiple of {align}"
+severity = "error"
+explanation = """
+A borrow promises an address that is a multiple of the type's alignment, and code that receives it, in Paco or in C, may rely on that. A field of a `#[repr(packed)]` struct can be at any address. Reading or assigning the field by value is fine, because the compiler knows the access is unaligned; a borrow forgets it. A method that takes `&self`, `for x in &h.items` and a `match` that binds by borrow all borrow the field."""
+cause = "A field of a packed struct whose type has an alignment above 1 is borrowed."
+fix = "Copy the field into a local first and borrow the local: `let len = h.len; len.to_be()`. Assign the local back if it changed."
 spec_ref = "docs/design/spec.md#18-foreign-function-interface"
 introduced_in = "1.0.0"
 status = "active"
@@ -1503,10 +1618,47 @@ lint = false
 message_template = "invalid `#[repr]` on `{type}`"
 severity = "error"
 explanation = """
-A `#[repr]` promises C a layout it can read. A `#[repr(C)]` struct may hold only fields C can read and has no `drop` method, because a droppable value carries a hidden byte C does not know about. An enum with a `#[repr]` has variants without payloads and with distinct values, and only such an enum may give its variants values."""
-cause = "The type cannot have the requested representation, or the representation is unknown."
+A `#[repr]` promises C a layout it can read. A `#[repr(C)]` struct may hold only fields C can read, and neither it nor a packed struct has a `drop` method, because a droppable value carries a hidden byte. An enum with a `#[repr]` has variants without payloads and with distinct values, and only such an enum may give its variants values."""
+cause = "The type cannot have the requested representation."
 fix = "Use pointers and `#[repr]` types for the fields, move the `drop` method to an ordinary struct that wraps this one, give each variant its own value, or remove the `#[repr]`."
 spec_ref = "docs/design/spec.md#18-foreign-function-interface"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0376]
+message_template = "the union `{name}` {problem}"
+severity = "error"
+explanation = """
+A `union` exists to share memory with C: all its fields are in the same bytes, and nothing records which one was written. So it needs `#[repr(C)]`, holds only data that C can read and that may be copied byte by byte, and has no methods, type parameters or derives."""
+cause = "A `union` has no `#[repr(C)]`, has a field that C can't read or that owns something, or declares more than fields."
+fix = "Add `#[repr(C)]`, and use integers, floats, raw pointers, `#[repr(C)]` types and arrays of these as fields. For a value that is one of several things, use an `enum`."
+spec_ref = "docs/design/spec.md#18-foreign-function-interface"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0377]
+message_template = "public `{item}` mentions the private type `{type}`"
+severity = "error"
+explanation = """
+Another module can see the item but not write its type, so it could not declare a variable, a parameter or a field for what the item gives or takes."""
+cause = "The type of a `pub` function, method or field names a type of the module that is not `pub`."
+fix = "Make the type `pub`, or the item private."
+spec_ref = "docs/design/spec.md#lints"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0378]
+message_template = "no lint is named `{name}`"
+severity = "error"
+explanation = """
+`#[allow]` takes the names of lints. A misspelled name would silence nothing, and an error cannot be silenced."""
+cause = "An `#[allow]` has an argument that is not the name of a lint, has none, or is on something it cannot be on."
+fix = "Use a name from the list in the note, on a function, a method, a type, a trait or a block."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0016-comptime.md"
 introduced_in = "1.0.0"
 status = "active"
 lint = false
@@ -1515,8 +1667,8 @@ lint = false
 message_template = "`{name}` is a prelude name used in patterns and by `?`; choose another name"
 severity = "error"
 explanation = """
-`Ok`, `Err`, `Some` and `None` appear in patterns and behind `?`, where a reader cannot be expected to look for a local redefinition. A declaration that would shadow one of them — an item, enum variant, type parameter or local binding — is rejected. The names stay free after a dot or a path (a field, a method, a module name)."""
-cause = "An item, enum variant, type parameter or binding used one of the four prelude names."
+`Ok`, `Err`, `Some` and `None` appear in patterns and behind `?`, where a reader cannot be expected to look for a local redefinition. A declaration that would shadow one of them — an item, enum variant, type parameter or local binding — is rejected. The names stay free after a dot or a path (a field, a method, a module name). A function cannot be named `offset_of` either, because its argument, in `offset_of<T>(field)`, is the name of a field and not an expression."""
+cause = "An item, enum variant, type parameter or binding used one of the four prelude names, or a function is named `offset_of`."
 fix = "Choose a different name for the declaration."
 spec_ref = "docs/design/spec.md#13-modules-visibility-and-tooling"
 introduced_in = "phase-13"
@@ -1559,6 +1711,43 @@ spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
 introduced_in = "1.0.0"
 status = "active"
 lint = false
+
+[E0383]
+message_template = "the value of constant `{name}` depends on itself"
+severity = "error"
+explanation = """
+Constants may be declared in any order, and each one's value is computed from the constants its initializer names. When that chain comes back to where it started, no value satisfies it."""
+cause = "The initializer names the constant itself, or a constant whose value needs it."
+fix = "Give one of the constants in the cycle a value that doesn't use the others."
+spec_ref = "docs/design/spec.md#17-constants-and-compile-time-values"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0008-constants.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0384]
+message_template = "this argument is for the parameter `{expected}`, not `{name}`"
+severity = "error"
+explanation = """
+Arguments go to parameters by position, and a name in front of one, `f(capacity: 8)`, states which parameter it is for. It must be the name of the parameter in that position: `sub(b: 1, a: 5)` does not reorder the arguments. Built-in functions other than `channel`, enum variants and function values have no parameter names."""
+cause = "A named argument has a name that is not the one of the parameter in its position."
+fix = "Put the arguments in the order of the parameters, correct the name, or remove it."
+spec_ref = "docs/design/spec.md#2-basic-syntax"
+introduced_in = "1.0.0"
+status = "active"
+lint = false
+
+[E0385]
+message_template = "`#[deprecated]` needs a text or the name that replaces the item"
+severity = "error"
+explanation = """
+The warning at each use of a deprecated item shows what its attribute says, so an attribute that says nothing helps nobody. It goes on what the lint can follow: a function, a method, a constant, a type or a trait."""
+cause = "A `#[deprecated]` has no argument or one it doesn't take, or is on a field, a variant or a block."
+fix = "Write `#[deprecated(\"why\")]`, `#[deprecated(replace = \"new_name\")]` or both, on one of those items."
+spec_ref = "docs/design/spec.md#what-a-release-may-change"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md"
+introduced_in = "1.0.0"
+status = "active"
 
 [E0401]
 message_template = "non-exhaustive match: missing `{witness}`"
@@ -1648,9 +1837,9 @@ lint = false
 message_template = "`{name}` cannot cross into another task: {reason}"
 severity = "error"
 explanation = """
-A spawned task may run on another worker thread, concurrently with the code that spawned it and after that code's stack frame is gone. Values shared across that boundary must be safe to use from two tasks at once: owned, not borrowed, and free of `Rc`, `Cell`, `RefCell`, `fn` values (a closure without `move`), `dyn Trait` borrows, `Rc<dyn Trait>`, generators and bare raw pointers. A type parameter is judged by the type each call gives it. `Box<dyn Trait>` and `Arc<dyn Trait>` may always cross, so the value is checked when it is made into one."""
+A spawned task may run on another worker thread, concurrently with the code that spawned it and after that code's stack frame is gone. Values shared across that boundary must be safe to use from two tasks at once: owned, not borrowed, and free of `Rc`, `Cell`, `RefCell`, `fn` values (a closure without `move`), `dyn Trait` borrows, `Rc<dyn Trait>`, generators and bare raw pointers. A type parameter is judged by the type each call gives it. `Box<dyn Trait>` and `Arc<dyn Trait>` may always cross, so the value is checked when it is made into one. A closure written in a `Scope::spawn` call may borrow task-safe values declared outside the `scope`, because `scope` waits for its tasks."""
 cause = "A `spawn` argument, a captured value, a channel element or a task result holds a borrow or a part that only works inside one task."
-fix = "Use `Arc` for shared ownership and `Arc<Mutex<T>>` when both tasks write. Write `move` on a closure, and `move fn(..)` as its type. Wrap a raw pointer in a struct marked `#[task_safe]`."
+fix = "Use `Arc` for shared ownership and `Arc<Mutex<T>>` when both tasks write. Write `move` on a closure, and `move fn(..)` as its type. To lend a value to tasks, start them with `Scope::spawn` inside a `scope`. Wrap a raw pointer in a struct marked `#[task_safe]`."
 spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
 introduced_in = "1.0.0"
 status = "active"
@@ -1672,7 +1861,7 @@ lint = false
 message_template = "borrow of local `{name}` is stored in `{holder}`, which outlives it"
 severity = "error"
 explanation = """
-Storing a borrow in a value that lives longer than the borrowed owner leaves the holder pointing at dropped storage. A closure written without `move` borrows what it captures and lives in the block that wrote it, so it cannot leave that block, and a `move` closure cannot capture a borrow. A `Cell`, `RefCell`, `Mutex` or `RwLock` holds no borrow and no `fn(..)`, and nothing borrowed from its value leaves the closure given to `read` or `update`. `Box<dyn Trait>`, `Rc<dyn Trait>` and `Arc<dyn Trait>` hide the type they hold, so a value that holds a borrow cannot become one. A borrow of part of what a reference parameter points to cannot be stored in that same value either: the caller could change the part while it is borrowed."""
+Storing a borrow in a value that lives longer than the borrowed owner leaves the holder pointing at dropped storage. A closure written without `move` borrows what it captures and lives in the block that wrote it, so it cannot leave that block, and a `move` closure cannot capture a borrow. A `Cell`, `RefCell`, `Mutex` or `RwLock` holds no borrow and no `fn(..)`, and nothing borrowed from its value leaves the closure given to `read` or `update`. `Box<dyn Trait>`, `Rc<dyn Trait>` and `Arc<dyn Trait>` hide the type they hold, so a value that holds a borrow cannot become one. A borrow of part of what a reference parameter points to cannot be stored in that same value either: the caller could change the part while it is borrowed. A task of a `scope` can outlive the closure given to `scope`, so it borrows only what is declared outside the `scope` call."""
 cause = "A borrow of a local is stored in a binding, field or collection that is still used after the owner's scope ends, including on a later loop iteration, or a value that holds a borrow is made into an owned trait object."
 fix = "Store an owned value, shorten the holder's lifetime, keep the owner alive for as long as the holder is used, or write `move` on the closure."
 spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
@@ -1684,9 +1873,9 @@ lint = false
 message_template = "ambiguous returned reference lifetime in `{fn}`; add an explicit `'a` lifetime annotation"
 severity = "error"
 explanation = """
-When a function returns a reference and takes more than one borrowed parameter, the compiler cannot tell which parameter the result borrows from."""
-cause = "A function returns a reference, takes two or more borrowed parameters, and names no lifetime on the return type."
-fix = "Annotate the return type and the intended parameter with the same explicit lifetime, such as `fn pick<'a>(a: &'a T, b: &T) -> &'a T`."
+When a function returns a reference and takes more than one borrowed parameter, the compiler cannot tell which parameter the result borrows from. What a method that borrows `self` returns follows `self`. A caller goes by the signature, so a body that returns a borrow of a parameter the signature leaves out is rejected too, and so is a method of `methods T: Trait` whose result borrows more than the trait's declaration says."""
+cause = "A function returns a reference, takes two or more borrowed parameters, and names no lifetime on the return type; or it returns a borrow of a parameter that its signature, or its trait's, doesn't name."
+fix = "Annotate the return type and the intended parameter with the same explicit lifetime, such as `fn pick<'a>(a: &'a T, b: &T) -> &'a T`, or `&'a self` for a receiver."
 spec_ref = "docs/design/spec.md#3-ownership-borrowing-and-lifetimes"
 introduced_in = "1.0.0"
 status = "active"
@@ -1763,7 +1952,20 @@ spec_ref = "docs/design/spec.md#8-concurrency-tasks-generators-and-channels"
 adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0019-blocking-calls.md"
 introduced_in = "1.0.0"
 status = "active"
-lint = "blocking-call-on-worker"
+lint = "blocking_call_on_worker"
+
+[L0005]
+message_template = "`{name}` is deprecated: {advice}"
+severity = "warning"
+explanation = """
+The item is marked `#[deprecated]`: a later version removes it. The message carries what its author says to do, and when the attribute names a replacement, the diagnostic has a fix that writes that name."""
+cause = "The code uses an item that its module marks `#[deprecated]`."
+fix = "Do what the message says. To keep the item for now, put `#[allow(deprecated)]` on the function that uses it."
+spec_ref = "docs/design/spec.md#what-a-release-may-change"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "deprecated"
 
 [L0006]
 message_template = "C reaches `{type}` through this pointer, and `{type}` is not `#[repr(C)]`"
@@ -1775,4 +1977,82 @@ fix = "Add `#[repr(C)]` to the struct, or pass `*mut u8` when C never looks insi
 spec_ref = "docs/design/spec.md#18-foreign-function-interface"
 introduced_in = "1.0.0"
 status = "active"
-lint = "ffi-pointee-without-repr-c"
+lint = "opaque_struct_pointer"
+
+[L0007]
+message_template = "this `Result` is discarded, so an error in it is lost"
+severity = "warning"
+explanation = """
+An error that nobody looks at is an operation that failed in silence."""
+cause = "A `Result` is the value of a statement, so nothing receives it."
+fix = "Handle it with `?` or `match`, or write `let _ = f();` to discard it on purpose."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0016-comptime.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "unhandled_result"
+
+[L0008]
+message_template = "`{method}` takes `self` and only reads it"
+severity = "warning"
+explanation = """
+A method that takes `self` consumes the value, so the caller cannot use it afterwards. That is only worth it when the method needs to own it."""
+cause = "A method takes `self` by value, and does nothing that `&self` would not allow."
+fix = "Take `&self`."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0003-methods.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "needless_move_self"
+
+[L0009]
+message_template = "this range is always `None`"
+severity = "warning"
+explanation = """
+A string is UTF-8, and a range of bytes that ends inside a character, or outside the string, is no string."""
+cause = "`get` is called on a constant string with constant bounds that it does not have."
+fix = "Move the bound to the start of a character inside the string."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0010-strings.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "string_byte_boundary"
+
+[L0010]
+message_template = "nothing in this block needs `unsafe`"
+severity = "warning"
+explanation = """
+`unsafe` marks the code a reader has to check by hand, so a block without a reason hides the ones that have one."""
+cause = "An `unsafe` block has no foreign call, no call of an `unsafe fn` and no access through a raw pointer."
+fix = "Remove the keyword."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0018-ffi-and-unsafe.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "needless_unsafe"
+
+[L0011]
+message_template = "`#[allow({lint})]` silences nothing here"
+severity = "warning"
+explanation = """
+An `#[allow]` that is no longer needed would hide the next warning of its kind."""
+cause = "The item has no warning of the lint that its `#[allow]` names."
+fix = "Remove the name from the `#[allow]`."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0016-comptime.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "unused_allow"
+
+[L0012]
+message_template = "`{type}` arithmetic is emulated on this target, so it is slower than `f32`"
+severity = "warning"
+explanation = """
+The compiler uses no native instructions for this type yet, on any target: each operation converts to a wider type, computes and rounds. The type is for storing data."""
+cause = "The code computes in `f16` or `bf16`."
+fix = "Convert to `f32`, compute, and convert the result back."
+spec_ref = "docs/design/spec.md#lints"
+adr_ref = "https://github.com/pacolang/rfcs/blob/main/text/0007-floating-point-types.md"
+introduced_in = "1.0.0"
+status = "active"
+lint = "emulated_float"

@@ -1,0 +1,7 @@
+error[PACO-E0602] input.paco:2:23: the closure of a `scope` cannot return a borrow of `s`
+  note: a task's handle holds one: join it here, or let `scope` wait for the task
+error[PACO-E0602] input.paco:4:11: borrow of `s` is stored in `keep`, which outlives the call of this closure
+  note at input.paco:4:12: borrowed here
+error[PACO-E0602] input.paco:7:39: a task cannot return a borrow of `s`
+  note: a task's handle holds one: join it in the task that started it
+

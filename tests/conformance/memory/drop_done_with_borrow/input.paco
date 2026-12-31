@@ -1,0 +1,130 @@
+module main;
+
+use stdlib::string;
+
+struct Guard<'a> {
+    p: &'a mut i64,
+
+    fn drop(&mut self) {
+        *self.p = 5;
+    }
+}
+
+struct Look<'a> {
+    s: &'a string,
+
+    fn drop(&mut self) {
+        print(*self.s);
+    }
+}
+
+fn eat<T>(value: T) {}
+
+struct Note<'a> {
+    p: &'a i64,
+
+    fn drop(&mut self) {
+        print("note");
+    }
+}
+
+fn in_a_block() -> i64 {
+    let mut n = 1;
+    {
+        let guard = Guard { p: &mut n };
+    }
+    n
+}
+
+fn moved() -> i64 {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    eat(guard);
+    n
+}
+
+fn moved_on_both_paths(c: bool) -> i64 {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    if c {
+        eat(guard);
+    } else {
+        eat(guard);
+    }
+    n
+}
+
+fn moved_in_an_arm() -> i64 {
+    let mut n = 1;
+    let held = Some(Guard { p: &mut n });
+    match held {
+        Some(guard) => {
+            eat(guard);
+            n
+        },
+        None => 0,
+    }
+}
+
+fn through_a_match() -> i64 {
+    let mut n = 1;
+    let held = Some(Guard { p: &mut n });
+    match held {
+        Some(guard) => { print("held"); },
+        None => {},
+    }
+    n
+}
+
+fn in_a_loop() -> i64 {
+    let mut n = 1;
+    let mut i = 0;
+    while i < 2 {
+        let guard = Guard { p: &mut n };
+        i += 1;
+    }
+    n
+}
+
+fn returned(p: &mut i64) -> Guard {
+    let guard = Guard { p: p };
+    guard
+}
+
+fn shared() -> i64 {
+    let n = 1;
+    let note = Note { p: &n };
+    n
+}
+
+fn owner_declared_first() {
+    let s = "a" + "b";
+    let look = Look { s: &s };
+    print(s.len());
+}
+
+fn no_drop_method() {
+    let mut s = "a" + "b";
+    let mut held: Vec<&string> = Vec::new();
+    held.push(&s);
+    print(held.len());
+    s = "c";
+    print(s);
+}
+
+fn main() {
+    print(in_a_block());
+    print(moved());
+    print(moved_on_both_paths(true));
+    print(moved_in_an_arm());
+    print(through_a_match());
+    print(in_a_loop());
+    let mut n = 1;
+    {
+        let guard = returned(&mut n);
+    }
+    print(n);
+    print(shared());
+    owner_declared_first();
+    no_drop_method();
+}

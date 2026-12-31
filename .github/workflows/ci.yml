@@ -60,7 +60,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # The same tests take twice as long on some of the hosted runners.
+    timeout-minutes: 40
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -98,12 +99,13 @@ jobs:
             compiler -> target
             runtime -> target
 
+      # qemu-user-binfmt lets a program under qemu start another one of its architecture.
       - name: Install BLAS and qemu (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 8
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends libblas-dev qemu-user
+          sudo apt-get install -y -q --no-install-recommends libblas-dev qemu-user qemu-user-binfmt
 
       - name: Install LLVM 18
         if: matrix.llvm
@@ -125,6 +127,11 @@ jobs:
         working-directory: runtime
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Third-party notices are up to date (Linux)
+        if: runner.os == 'Linux' && !cancelled()
+        working-directory: .
+        run: scripts/third_party_notices.py --check
+
       - name: Static link every std module (Linux)
         if: runner.os == 'Linux' && !cancelled() && !matrix.leaks
         working-directory: .
@@ -139,6 +146,16 @@ jobs:
           rustup component add llvm-tools
           dist="$(scripts/dist.sh)"
           scripts/check-dist.sh "$dist"
+
+      # Lets the cross-compiled conformance leg run before a merge too, on one row.
+      - name: Build the other architecture's runtime (Linux, pull request)
+        if: matrix.os == 'ubuntu-latest' && !matrix.llvm && github.event_name == 'pull_request' && !cancelled()
+        working-directory: .
+        run: |
+          rustup component add llvm-tools
+          settings="$(scripts/runtime-env.sh aarch64-unknown-linux-musl)"
+          while IFS= read -r setting; do export "$setting"; done <<< "$settings"
+          cargo build --release --quiet --manifest-path runtime/Cargo.toml -p paco-runtime-ffi --target aarch64-unknown-linux-musl
 
       # One job for all of the LLVM tests runs into the time limit, so the
       # two longest that don't need the other results have a row of their own.
@@ -253,7 +270,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace: [compiler, runtime]
+        workspace: [compiler, compiler/fuzz, runtime]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

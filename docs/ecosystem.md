@@ -50,31 +50,26 @@ them is a reason to keep a specific type in `stdlib`.
 | `io` | `stdlib/io.paco` | 3 | `read_file`/`write_file`/`read_stdin`/`read_line`/`print_err` wrap the runtime intrinsics `fs_read_to_string`/`fs_write_string`/`stdin_read_to_string`/`stdin_read_line`/`stderr_write`, and `write`/`write_bytes`/`flush`/`write_err` wrap `stdout_write_string`/`stdout_write_bytes`/`stdout_flush`/`stderr_write_string`. On Unix, reading stdin from a pipe, socket or terminal suspends the task, not its worker. |
 | `fs` | `stdlib/fs.paco` | 3 | Files as bytes, directories, renaming and metadata, over the runtime intrinsics `rt_fs_*`. Every operation returns a `Result` with an `io::IoError`. |
 | `process` | `stdlib/process.paco` | 3 | `Command`, `ExitStatus` and `Output` wrap the runtime intrinsics `rt_process_run`, which waits on the blocking pool, and `rt_process_replace`. |
-| `time` | `stdlib/time.paco` | 3 | `Duration`/`Instant`/`SystemTime`/`sleep` wrap the runtime intrinsics `rt_sleep_ns`/`rt_monotonic_ns`/`rt_wall_ns`. |
+| `time` | `stdlib/time.paco` | 3 | `Duration`/`Instant`/`SystemTime`/`sleep` wrap the runtime intrinsics `rt_sleep_ns`/`rt_monotonic_ns`/`rt_wall_ns`, and `Scope::deadline` wraps `rt_scope_deadline`. |
 | `mem` | `stdlib/mem.paco` | 2 | `replace` wraps the compiler-resolved builtin `value_replace`, which `Option::take` in the prelude uses too. |
+| `task` | `stdlib/task.paco` | 3 | `cancelled()` wraps the runtime intrinsic `rt_cancelled`. `scope` and `Scope` are in the prelude (`stdlib/core/scope.paco`). |
 | `env` | `stdlib/env.paco` | 3 | `args()` wraps the runtime intrinsics `arg_count`/`arg_at`; `exit(code)` wraps `rt_exit`, which flushes buffered stdout and ends the process with `code`; `var`, `current_dir`, `current_exe`, `os` and `arch` wrap `rt_env_*`. |
 | `path` | `stdlib/path.paco` | 3 | Joining paths and taking them apart, over the runtime intrinsics `rt_path_*`, which know the drive and share prefixes of a Windows target. |
-| `net` | `stdlib/net.paco` | 3 | `listen`/`Listener`/`Stream`/`connect` wrap the runtime intrinsics `rt_tcp_listen`, `rt_tcp_port`, `rt_tcp_connect`, `rt_tcp_accept`, `rt_tcp_read`, `rt_tcp_read_string` and `rt_tcp_write`. `connect` takes an IPv4 or IPv6 literal or a DNS name, resolves names on the blocking pool and tries every address in order. Every operation returns a `Result` whose `NetError` carries the OS error's kind and message; none prints anything. |
+| `net` | `stdlib/net.paco` | 3 | `listen`/`listen_on`/`Listener`/`Stream`/`connect`/`connect_timeout` wrap the runtime intrinsics `rt_tcp_listen`, `rt_tcp_port`, `rt_tcp_connect`, `rt_tcp_accept`, `rt_tcp_read`, `rt_tcp_read_string`, `rt_tcp_write`, `rt_tcp_set_deadline`, `rt_tcp_close`, `rt_tcp_stop_listening` and `rt_tls_start`. TLS is here because a library could only offer it by linking OpenSSL, which gives up the static executable: the runtime carries rustls, and a Linux program that never calls `start_tls` links none of it. `connect` takes an IPv4 or IPv6 literal or a DNS name, resolves names on the blocking pool and tries every address in order. Every operation returns a `Result` whose `NetError` carries the OS error's kind and message; none prints anything. |
 | `sync` | `stdlib/sync.paco` | 2 | No content of its own: every type it would hold (`Rc`/`Arc`/`Cell`/`RefCell`/`Mutex`/`RwLock`, `channel`/`Sender`/`Receiver`/`spawn_blocking`/`TaskPanic`) is already a compiler-registered prelude type (`paco-types`), not `.paco` source. The module exists so `use stdlib::sync;` resolves for code that wants an explicit, qualified import of prelude-level synchronization primitives. |
 | `collections` | `stdlib/collections.paco` | 2 | Same shape as `sync`: `Vec`/`Map`/`Set`/`StringBuf` are prelude entries (defined in `stdlib/core/collections.paco`); this module reserves `stdlib::collections` as their explicit-import path. |
 | `dims` | `stdlib/dims.paco` | 1 | `Shaped` and `DimError` are hardcoded by name in `paco-types` (the named-dimension diagnostics, e.g. `PACO-E0345`, name `Shaped` directly); `dim`/`with_dims`/`as_dims`/`assume_dims`/`erase_dims` are the fixed intrinsic set `paco-mir`'s lowering recognizes ([RFC 0020, shape generics](https://github.com/pacolang/rfcs/blob/main/text/0020-shape-generics.md)). Only `witness`'s implementation is ordinary Paco code — the trait and intrinsics it supports are not. |
 | `autodiff` | `stdlib/autodiff.paco` | 1 | `grad` carries the literal `#[builtin(grad)]` attribute ([RFC 0021, automatic differentiation](https://github.com/pacolang/rfcs/blob/main/text/0021-automatic-differentiation.md)). |
 | `test` | `stdlib/test.paco` | 1 | Every assertion (`assert`, `assert_eq`, `assert_ne`, `assert_true`, `assert_false`, `assert_some`, `assert_none`, `assert_ok`, `assert_err`) carries its own `#[builtin(name)]` attribute; the compiler replaces the call, not the written body. |
-| `numerics` | `stdlib/numerics.paco` | — | **Marked for extraction.** `Tensor` and `ShapeError` satisfy none of reasons 1–4; the compiler's const-generic shape checking works on any type. Moves to `pacolang/tensor`. |
-| `math` | `stdlib/math.paco` | — | **Marked for extraction.** `Matrix`, `DataFrame` and `Schema` satisfy none of reasons 1–4 ([RFC 0015, standard library scope](https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md)). Moves to `pacolang/math`. |
-| `blas` | `stdlib/blas.paco` | — | **Marked for extraction.** An `extern "C"` binding to the system `libblas` — reason 3's structural form is present, but the binding exists only to serve `Matrix`, which is itself leaving; forcing dynamic linking on every program that merely imports `stdlib::math` is exactly what [RFC 0015, standard library scope](https://github.com/pacolang/rfcs/blob/main/text/0015-standard-library-scope.md), stops. Moves to `pacolang/blas`. |
 
 `scripts/check_std_scope.py` verifies this table's module set matches the real
 `stdlib/` tree (every `.paco` file directly under `stdlib/` by its file stem, plus
 `core` for the whole `stdlib/core/` directory) in both directions, and that no
 `.paco` file under `stdlib/` contains a `use` of anything other than `stdlib::...`.
 
-The static-link CI job builds a program importing every module in this table
-**except** the ones marked "marked for extraction" above, with `--link static`,
-proving none of the modules that are staying introduces a dynamic-linking
-requirement (`extern` blocks make `--link static` a compile error, PACO-E0804).
-When `numerics`, `math` and `blas` leave `stdlib/`, drop their rows from this
-table; the job's exclusion list then shrinks to nothing.
+The static-link CI job builds a program importing every module in this table with
+`--link static`, proving none of them introduces a dynamic-linking requirement
+(`extern` blocks make `--link static` a compile error, PACO-E0804).
 
 ## Official library admission
 
@@ -87,6 +82,8 @@ before a repository is created. A library is official when:
   code, and never in a cycle with another official library.
 - Its `paco.mod` declares the range of core compiler versions it supports
   ([RFC 0014, packages](https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md)).
+- If it uses `extern` or `unsafe`, its README says so and shows the `ffi` line a
+  project needs in its `paco.mod` (`PACO-E1010`).
 - It has an owner who commits to the compatibility and versioning rules below.
 
 A library is retired by archiving its repository and removing its row from this
@@ -94,6 +91,25 @@ page and from `README.md`; nothing about retirement is compiler- or
 CI-enforced — a retired library simply stops being listed as official, and
 existing imports keep resolving to the tag they were pinned to
 ([RFC 0014, packages](https://github.com/pacolang/rfcs/blob/main/text/0014-packages.md): decentralized, no registry to remove an entry from).
+
+## Every official library today
+
+| Library | What it does |
+|---------|--------------|
+| [`tensor`](https://github.com/pacolang/tensor) | `Tensor`, its operations and derivatives |
+| [`math`](https://github.com/pacolang/math) | `Matrix` and `DataFrame`, built on `tensor` |
+| [`blas`](https://github.com/pacolang/blas) | Optional binding to the system `libblas`, for `tensor` |
+| [`toml`](https://github.com/pacolang/toml) | Reads and writes TOML 1.0 |
+| [`json`](https://github.com/pacolang/json) | Reads and writes JSON (RFC 8259) |
+| [`cli`](https://github.com/pacolang/cli) | Options, arguments, subcommands and help of a command-line program |
+| [`http`](https://github.com/pacolang/http) | HTTP/1.1 server and client |
+
+`toml`, `json` and `cli` are the formats and the command line that the compiler
+needs once it is written in Paco
+([#386](https://github.com/pacolang/paco/issues/386)). They are libraries and
+not `stdlib` modules because none of the admission reasons above applies to
+them, and because a library can release a breaking version to fix its API while
+`stdlib` can't.
 
 ## Dependency rules
 

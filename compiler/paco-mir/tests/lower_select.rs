@@ -1,9 +1,9 @@
 use paco_diag::Reporter;
-use paco_mir::{CallTarget, Profile, Terminator, TypeRegistry};
+use paco_mir::{Constant, Operand, Profile, Terminator, TypeRegistry};
 use paco_span::SourceMap;
 use paco_syntax::ast::Item;
 use paco_syntax::{lex::lex, parse::parse_module};
-use paco_types::infer_module;
+use paco_types::{IntWidth, infer_module};
 
 fn lower_main(source: &str) -> paco_mir::Body {
     let mut sources = SourceMap::new();
@@ -29,48 +29,40 @@ fn lower_main(source: &str) -> paco_mir::Body {
     paco_mir::lower_function(function, &typed, &registry, &drops, &layouts, Profile::Debug).0
 }
 
-fn call_count(body: &paco_mir::Body, name: &str) -> usize {
-    body.blocks
+const RESULT: &str = "enum Result<T, E> { Ok(T), Err(E) }";
+
+/// The third argument of the body's only `paco_rt_select` call.
+fn select_limit(body: &paco_mir::Body) -> &Operand {
+    let calls: Vec<_> = body
+        .blocks
         .iter()
-        .filter(|block| matches!(&block.terminator, Terminator::Call { target, .. } if target == &CallTarget(name.to_string())))
-        .count()
+        .filter_map(|block| match &block.terminator {
+            Terminator::Call { target, args, .. } if target.0 == "paco_rt_select" => Some(args),
+            _ => None,
+        })
+        .collect();
+    let [args] = calls[..] else { panic!("expected one `paco_rt_select` call, found {}", calls.len()) };
+    &args[2]
 }
 
-#[test]
-fn select_with_default_lowers_to_a_readiness_check_and_recv_call() {
-    let body = lower_main(
-        r#"
-        fn main() {
+fn lower_arms(arms: &str) -> paco_mir::Body {
+    lower_main(&format!(
+        "{RESULT}
+        fn main() {{
             let (tx, rx) = channel<i64>(capacity: 1);
-            let value = select {
-                v = rx.recv() => v,
-                default => 0,
-            };
-        }
-        "#,
-    );
-
-    // One readiness check per arm (here: one arm), and one `recv` call
-    // reached only from that arm's block (the `default` block has none).
-    assert_eq!(call_count(&body, "paco_rt_receiver_is_ready"), 1);
-    assert_eq!(call_count(&body, "paco_rt_recv"), 1);
+            let value = select {{ {arms} }};
+        }}"
+    ))
 }
 
 #[test]
-fn select_without_default_is_a_named_not_yet_gap() {
-    let result = std::panic::catch_unwind(|| {
-        lower_main(
-            r#"
-            fn main() {
-                let (tx, rx) = channel<i64>(capacity: 1);
-                let value = select {
-                    v = rx.recv() => v,
-                };
-            }
-            "#,
-        )
-    });
-    let error = result.expect_err("select without a default should not lower yet");
-    let message = error.downcast_ref::<&str>().copied().unwrap_or_default();
-    assert!(message.contains("default"), "expected a message naming the missing `default` arm, got: {message}");
+fn a_default_arm_makes_the_select_try_once() {
+    let body = lower_arms("v = rx.recv() => 1, r = tx.send(3) => 2, default => 0");
+    assert_eq!(*select_limit(&body), Operand::Constant(Constant::Int(0, IntWidth::I64)));
+}
+
+#[test]
+fn without_default_or_timeout_the_select_waits_without_limit() {
+    let body = lower_arms("v = rx.recv() => 1");
+    assert_eq!(*select_limit(&body), Operand::Constant(Constant::Int(-1, IntWidth::I64)));
 }

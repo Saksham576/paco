@@ -1,0 +1,7 @@
+error[PACO-E0501] input.paco:6:13: use of moved value `x`
+  note at input.paco:5:13: value moved here
+error[PACO-E0501] input.paco:15:13: use of moved value `x`
+  note at input.paco:14:13: value moved here
+error[PACO-E0501] input.paco:22:17: use of moved value `x`
+  note at input.paco:21:17: value moved here
+

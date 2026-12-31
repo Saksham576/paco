@@ -1,0 +1,59 @@
+use shapes;
+
+struct Tile {
+    size: i64,
+
+    const WIDTH: i64 = 8;
+    const AREA: i64 = Tile::WIDTH * Self::WIDTH;
+
+    fn square() -> Tile { Self { size: Self::AREA } }
+    fn twice(&self) -> i64 {
+        let other: Self = Self::square();
+        self.size + other.size
+    }
+}
+
+enum Turn {
+    Left,
+    Right(i64),
+
+    const FIRST: Turn = comptime { Turn::Right(3) };
+
+    fn amount(&self) -> i64 {
+        match self {
+            Self::Left => 0,
+            Self::Right(by) => *by,
+        }
+    }
+    fn back() -> Self { Self::Left }
+}
+
+methods i64 { const ANSWER: i64 = 42; }
+
+const FORWARD: i64 = DOUBLE + 1;
+const DOUBLE: i64 = shapes::LIMIT * 2;
+const FROM_TYPE: i64 = Tile::AREA + 1;
+
+fn main() {
+    print(Tile::WIDTH);
+    print(Tile::AREA);
+    print(Tile::square().twice());
+    print(Turn::FIRST.amount());
+    print(Turn::back().amount());
+    print(DOUBLE);
+    print(FORWARD);
+    print(FROM_TYPE);
+    print(shapes::LIMIT);
+    print(shapes::AREA);
+    print(shapes::NAME);
+    print(shapes::Point::ORIGIN.y);
+    print(shapes::Point::ORIGIN.moved().x);
+    print(shapes::Level::COUNT);
+    print(shapes::Grid::RANK);
+    print(shapes::Grid<i64>::RANK);
+    let grid: shapes::Grid<string> = shapes::Grid::empty();
+    print(grid.rank());
+    print(shapes::hidden());
+    print(i64::ANSWER);
+    print(comptime { shapes::AREA + Tile::AREA });
+}

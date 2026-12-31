@@ -1,0 +1,15 @@
+fn start(s: &Scope) {
+    let mine: Vec<i64> = Vec::new();
+    s.spawn(|| mine.len());
+}
+
+fn main() {
+    scope(|s| start(s));
+    scope(|s| {
+        let start = |t: &Scope| {
+            let mine: Vec<i64> = Vec::new();
+            t.spawn(|| mine.len());
+        };
+        start(s);
+    });
+}

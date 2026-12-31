@@ -39,13 +39,13 @@ fn string_keys() -> i64 {
     let bytes = words.as_bytes();
     for i in 0..(bytes.len() + 1) {
         if i == bytes.len() || bytes[i] as i64 == 32 {
-            match string_from_bytes(&bytes, start, i) {
+            match string_from_bytes(bytes, start, i) {
                 Some(word) => {
                     let seen = match m.get(&word) {
                         Some(n) => *n,
                         None => 0,
                     };
-                    let key = match string_from_bytes(&bytes, start, i) {
+                    let key = match string_from_bytes(bytes, start, i) {
                         Some(again) => again,
                         None => "",
                     };
@@ -81,7 +81,7 @@ fn word_lengths() -> i64 {
     let mut start: i64 = 0;
     for i in 0..(bytes.len() + 1) {
         if i == bytes.len() || bytes[i] as i64 == 32 {
-            match string_from_bytes(&bytes, start, i) {
+            match string_from_bytes(bytes, start, i) {
                 Some(word) => {
                     let count = m.get_or_insert(word, 0);
                     *count = *count + 1;

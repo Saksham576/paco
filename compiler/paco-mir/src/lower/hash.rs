@@ -26,7 +26,7 @@ impl Lowerer<'_> {
                 let (text, _) = self.borrow_of(place, &ty);
                 self.emit_call(CallTarget("string_hash".to_string()), vec![text], Type::Int(U64))
             }
-            Type::Struct(..) | Type::Enum(..) => {
+            Type::Struct(..) | Type::Enum(..) | Type::Array(..) => {
                 let value = self.borrow_of(place, &ty);
                 self.call_operator_method(&ty, "hash", vec![value], Type::Int(U64))
             }

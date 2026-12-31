@@ -1,0 +1,42 @@
+use stdlib::string;
+
+fn local() -> &string { let s = " a " + "b"; s.trim() }
+
+fn iterator(s: string) -> string::SplitIter { s.split(&",") }
+
+fn characters(s: string) -> string::CharsIter { s.chars() }
+
+fn collected(s: string) -> Vec<&string> { s.split(&" ").collect() }
+
+fn pushed(s: string) -> Vec<&string> {
+    let mut words: Vec<&string> = Vec::new();
+    for word in s.lines() { words.push(word); }
+    words
+}
+
+fn separator(text: &string) -> string::SplitIter {
+    let sep = "," + "";
+    text.split(&sep)
+}
+
+fn take(s: string) {}
+
+fn main() {
+    let mut text = "a," + "b";
+    let mut piece = None;
+    {
+        let sep = "," + "";
+        piece = text.split(&sep).next();
+    }
+    print(piece.unwrap());
+    let part = text.trim();
+    text = "c";
+    print(part);
+    let part = text.trim();
+    take(text);
+    print(part);
+    let kept = ("a" + "b").trim();
+    print(kept);
+    let pieces = ("a" + ",b").split(&",");
+    for piece in pieces { print(piece); }
+}

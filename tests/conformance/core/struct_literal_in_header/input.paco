@@ -1,0 +1,47 @@
+#[derive(Eq)]
+struct S {
+    n: i64,
+
+    fn next_to(&self, other: S) -> bool {
+        self.n + 1 == other.n
+    }
+}
+
+fn read(s: S) -> i64 {
+    s.n
+}
+
+fn upto(s: S) -> Range<i64> {
+    0..s.n
+}
+
+fn main() {
+    if read(S { n: 1 }) == 1 {
+        print("argument");
+    }
+    match (S { n: 2 }) {
+        S { n } => print(n),
+    }
+    let one = S { n: 1 };
+    if one.next_to(S { n: 2 }) && one == (S { n: 1 }) {
+        print("method and comparison");
+    }
+    let mut v: Vec<i64> = Vec::new();
+    v.push(10);
+    v.push(20);
+    if v[S { n: 1 }.n] == 20 {
+        print("index");
+    }
+    let mut i = 0;
+    while i < read(S { n: 2 }) {
+        i += 1;
+    }
+    print(i);
+    for x in upto(S { n: 2 }) {
+        print(x);
+    }
+    match one {
+        s if s == S { n: 1 } => print("guard"),
+        _ => print("other"),
+    }
+}
