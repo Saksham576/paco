@@ -135,8 +135,12 @@ impl Drop for Client {
     }
 }
 
+/// The address the server gives a file: on Windows, a temporary directory also
+/// has a short name, and a `:` is written `%3A`.
 fn uri(file: &Path) -> String {
-    let path = file.to_string_lossy().replace('\\', "/");
+    let path = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path).replace(':', "%3A");
     if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") }
 }
 
