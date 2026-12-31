@@ -2565,20 +2565,22 @@ impl Program {
                 extern_abi: None,
             },
         );
-        self.methods.insert(
-            ("Sender".to_string(), "close".to_string()),
-            FunctionSig {
-                param_names: Rc::from([]),
-                generics: Vec::new(),
-                params: Vec::new(),
-                body_params: vec![sender_self],
-                return_ty: Type::Unit,
-                receiver: Some(Receiver { mutable: false, by_value: false }),
-                requires_unsafe: false,
-                requires_comptime: false,
-                extern_abi: None,
-            },
-        );
+        for (name, return_ty) in [("close", Type::Unit), ("clone", sender_self.clone())] {
+            self.methods.insert(
+                ("Sender".to_string(), name.to_string()),
+                FunctionSig {
+                    param_names: Rc::from([]),
+                    generics: Vec::new(),
+                    params: Vec::new(),
+                    body_params: vec![sender_self.clone()],
+                    return_ty,
+                    receiver: Some(Receiver { mutable: false, by_value: false }),
+                    requires_unsafe: false,
+                    requires_comptime: false,
+                    extern_abi: None,
+                },
+            );
+        }
         self.methods.insert(
             ("Receiver".to_string(), "recv".to_string()),
             FunctionSig {

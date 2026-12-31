@@ -1882,6 +1882,10 @@ to the values still queued:
 | The receiving side goes away: the last `Receiver` is dropped | dropped at that moment | `Err(SendError)`; the value is dropped | cannot happen |
 | Both sides are gone | whatever is left is dropped, once | | |
 
+`tx.clone()` makes another `Sender` of the same channel, so several tasks can send to
+it, and `Sender<T>` is `Clone` for every `T`. `tx.close()` closes the channel for all of
+them. A `Receiver` has no `clone`.
+
 A channel holds at least one value. A constant `capacity` below 1 is `PACO-E0372`, and
 any other panics with `channel capacity must be at least 1`.
 

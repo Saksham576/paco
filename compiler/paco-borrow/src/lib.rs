@@ -773,6 +773,14 @@ impl Program {
             FunctionSignature { generics: Vec::new(), params: vec![self_ref.clone()], return_ty: None },
         );
         self.methods.insert(
+            ("Sender".to_string(), "clone".to_string()),
+            FunctionSignature {
+                generics: Vec::new(),
+                params: vec![self_ref.clone()],
+                return_ty: Some(Ty::Generic { path: vec!["Sender".to_string()], args: vec![t()], span: root }),
+            },
+        );
+        self.methods.insert(
             ("Receiver".to_string(), "recv".to_string()),
             FunctionSignature {
                 generics: Vec::new(),
