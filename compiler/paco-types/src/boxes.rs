@@ -162,12 +162,10 @@ pub(crate) fn unbox_to(
 
 /// `actual`, the type of a call's argument `arg`, as the `&T` that `expected`
 /// asks for where it is a `&mut T` (spec §3). Only a call lends the value and
-/// gives it back; a variable or a field would keep the `&mut`. A `&mut` that a
-/// branch picks is left alone, as the borrow checker doesn't follow it (#653).
+/// gives it back; a variable or a field would keep the `&mut`.
 pub(crate) fn lend_shared(arg: &Expr, expected: &Type, actual: Type, program: &Program) -> Type {
-    let picked = matches!(arg, Expr::If { .. } | Expr::Match { .. } | Expr::Block(_) | Expr::Unsafe(..));
     match (expected, actual) {
-        (Type::Borrow { mutable: false, .. }, Type::Borrow { mutable: true, ty }) if !picked => {
+        (Type::Borrow { mutable: false, .. }, Type::Borrow { mutable: true, ty }) => {
             let ty = Type::Borrow { mutable: false, ty };
             program.types.borrow_mut().insert(std::ptr::from_ref(arg), ty.clone());
             ty

@@ -55,4 +55,14 @@ fn with_another(c: bool, a: &mut Store, b: &mut Store) {
     both(if c { a } else { b }, a);
 }
 
+fn shared(s: &Store) -> &i64 {
+    &s.v[0]
+}
+
+fn lent_as_shared(c: bool, a: &mut Store, b: &mut Store) {
+    let r = shared(if c { a } else { b });
+    a.v = Vec::new();
+    print(*r);
+}
+
 fn main() {}

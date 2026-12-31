@@ -15,6 +15,7 @@ prints it.
   highest compatible one is used, and incompatible ones are an error. `paco mod tidy`
   reports a dependency that only another one needs as redundant, and `paco fix` no
   longer adds those ([#635](https://github.com/pacolang/paco/issues/635)).
+
 ### Added
 
 - `net::NetError` has `display()`, as `io::IoError` does

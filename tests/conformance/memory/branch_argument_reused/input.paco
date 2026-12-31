@@ -7,6 +7,10 @@ fn grow(s: &mut Store) -> &i64 {
     &s.n
 }
 
+fn show(s: &Store) -> &i64 {
+    &s.n
+}
+
 fn pick(c: bool, a: &mut Store, b: &mut Store) {
     let r = grow(if c { a } else { b });
     print(*r);
@@ -15,6 +19,8 @@ fn pick(c: bool, a: &mut Store, b: &mut Store) {
     grow(match c { true => a, false => b });
     grow({ b });
     print(a.n + b.n);
+    print(*show(if c { b } else { a }));
+    a.n -= 1;
 }
 
 fn main() {
