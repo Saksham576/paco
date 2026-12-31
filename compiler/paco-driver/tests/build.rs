@@ -20,6 +20,30 @@ fn build_produces_a_binary_that_runs_and_exits_with_the_program_result() {
 }
 
 #[test]
+fn build_and_clean_never_touch_the_file_they_are_given() {
+    const SOURCE: &str = "fn main() {\n    print(1);\n}\n";
+    let dir = crate::scratch::dir("source_is_an_output");
+    // Each name is one of the paths a build of it writes.
+    let program = format!("script{}", std::env::consts::EXE_SUFFIX);
+    for name in [program.as_str(), "script.o", "script.llvm.o", "script.dwarf"] {
+        // On Windows the debug file is `script.exe.dwarf`, which `script.dwarf` is not.
+        if cfg!(windows) && name == "script.dwarf" {
+            continue;
+        }
+        let source = dir.join(name);
+        std::fs::write(&source, SOURCE).unwrap();
+        for command in ["build", "clean"] {
+            let cli = paco_driver::Cli::try_parse_from(["paco", command, source.to_str().unwrap()]).unwrap();
+            let error = run(cli).expect_err(name);
+            assert!(error.contains(name), "{command} {name}: {error}");
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), SOURCE, "{command} {name}");
+        }
+        std::fs::remove_file(&source).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{name} left a build output");
+    }
+}
+
+#[test]
 fn build_fails_on_a_program_that_fails_checking_and_produces_no_binary() {
     let file = write_temp_paco("ill_typed", "fn main() -> i64 { true }");
     let cli = paco_driver::Cli::try_parse_from(["paco", "build", file.to_str().unwrap()]).unwrap();

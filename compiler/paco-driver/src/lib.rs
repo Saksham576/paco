@@ -1847,8 +1847,24 @@ fn load_prelude_from(std_root: &std::path::Path, sources: &mut SourceMap) -> Res
     Ok(Some(Module { name: None, items: merged_items, span: paco_span::Span::new_root(0, 0) }))
 }
 
+/// Every path `paco build` writes for the executable `binary`, the last of them.
+fn build_outputs(binary: &std::path::Path) -> [PathBuf; 4] {
+    [binary.with_extension("o"), binary.with_extension("llvm.o"), cache::debug_file(binary), binary.to_path_buf()]
+}
+
+/// Whether both paths reach one existing file, whatever they are spelled like.
+fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 fn build_file(file: PathBuf, options: BuildOptions) -> Result<DriverOutput, String> {
     let output = file.with_extension(std::env::consts::EXE_EXTENSION);
+    if build_outputs(&output).iter().any(|path| is_same_file(path, &file)) {
+        return Err(format!(
+            "`paco build` would write over the source `{}`; rename it to end in `.paco`",
+            file.display()
+        ));
+    }
     let compilation = compile(&file, options, &output)?;
     json::result("artifact", std::path::absolute(&output).unwrap_or(output).display().to_string());
     Ok(DriverOutput { stdout: compilation.stdout, stderr: compilation.stderr })
@@ -3034,9 +3050,15 @@ fn clean(path: Option<PathBuf>, cache: bool) -> Result<DriverOutput, String> {
             cache::Cache::open(Some(root), cache::Policy::default()).clear()?;
         }
     } else {
-        let binary = path.unwrap_or_else(|| PathBuf::from("main.paco")).with_extension(std::env::consts::EXE_EXTENSION);
-        for output in [binary.with_extension("o"), binary.with_extension("llvm.o"), cache::debug_file(&binary), binary]
-        {
+        let source = path.unwrap_or_else(|| PathBuf::from("main.paco"));
+        let outputs = build_outputs(&source.with_extension(std::env::consts::EXE_EXTENSION));
+        if outputs.iter().any(|output| is_same_file(output, &source)) {
+            return Err(format!(
+                "`paco clean` would delete `{}` itself; give it the source file, such as `main.paco`",
+                source.display()
+            ));
+        }
+        for output in outputs {
             match fs::remove_file(&output) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(format!("failed to remove `{}`: {error}", output.display()));

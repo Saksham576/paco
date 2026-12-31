@@ -1277,6 +1277,10 @@ The compiler ships four test bucket kinds, all run by `cargo test`:
    review of expected output is what catches it. A second differential
    compares the `comptime` evaluator (§14) with compiled code over the
    comptime subset (`tests/conformance/comptime/`).
+5. **The front end in Paco.** `selfhost/` must print the same tokens, syntax
+   tree and diagnostics as the Rust lexer and parser for every `.paco` file
+   here, so a change to `paco-syntax` is made in both. Run
+   `cargo test -p paco-driver --test main -- selfhost::`.
 
 The compiler is fuzzed with `cargo-fuzz`, under one invariant: for any input it
 succeeds or reports diagnostics, and never panics, hangs (more than 10 seconds),
