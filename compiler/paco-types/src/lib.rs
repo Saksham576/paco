@@ -9521,6 +9521,10 @@ fn infer_index(
             format!("`{name}` does not support {what}: it does not satisfy `{trait_id}`"),
         );
         reporter.push(match &receiver_ty {
+            Type::Struct(name, _) if name == "Map" && trait_id == "Index" => {
+                diagnostic.with_note("a key may be missing, so read it with `map.get(&key)`, which returns an `Option`")
+            }
+            Type::Struct(name, _) if name == "Map" => diagnostic.with_note("write a key with `map.insert(key, value)`"),
             Type::Struct(..) | Type::Enum(..) => {
                 diagnostic.with_note(format!("write a `methods {name}: {trait_id}<{}> {{ .. }}` block", idx_ty.name()))
             }
@@ -10565,6 +10569,7 @@ fn check_args_with_secondary(
     secondary: Option<Span>,
     bounds: &[(String, Vec<Bound>)],
 ) {
+    let callee = callee.map(|(name, generics)| (span, name, generics));
     if args.len() != expected.len() {
         let diagnostic = Diagnostic::error(
             "PACO-E0305",
@@ -10618,8 +10623,15 @@ fn check_args_with_secondary(
             if unproved.is_none() && has_unbound_dim(&expected_now, substitutions) {
                 deferred.push((arg, expected, actual));
             } else {
-                let diagnostic =
-                    unify_mismatch_diagnostic(span, "", &expected_now, &actual, substitutions, unproved, callee);
+                let diagnostic = unify_mismatch_diagnostic(
+                    expr_span(arg),
+                    "",
+                    &expected_now,
+                    &actual,
+                    substitutions,
+                    unproved,
+                    callee,
+                );
                 let diagnostic = if diagnostic.code() == "PACO-E0342" {
                     named::argument_fix(diagnostic, arg, &expected_now, &actual, program, context)
                 } else {
@@ -10640,7 +10652,15 @@ fn check_args_with_secondary(
         } else {
             let unproved = take_unproved();
             let expected_now = substitute_generics(expected, substitutions);
-            reporter.push(unify_mismatch_diagnostic(span, "", &expected_now, &actual, substitutions, unproved, callee));
+            reporter.push(unify_mismatch_diagnostic(
+                expr_span(arg),
+                "",
+                &expected_now,
+                &actual,
+                substitutions,
+                unproved,
+                callee,
+            ));
         }
     }
     conflicts.extend(program.solve_projections(bounds, substitutions, context));
@@ -10815,7 +10835,7 @@ fn unify_mismatch_diagnostic(
     actual: &Type,
     substitutions: &HashMap<String, Type>,
     unproved: Option<String>,
-    callee: Option<(&str, &[String])>,
+    callee: Option<(Span, &str, &[String])>,
 ) -> Diagnostic {
     let both = format!("expected `{}`, found `{}`", expected.name(), actual.name());
     let cannot_prove = |detail: String, note: String| {
@@ -10870,7 +10890,7 @@ fn unify_mismatch_diagnostic(
                     span,
                     format!("{prefix}cannot infer `{param}` from `{expected_expr}`: {detail} ({both})"),
                 );
-                return with_explicit_param_fix(diagnostic, span, param, value, substitutions, callee);
+                return with_explicit_param_fix(diagnostic, param, value, substitutions, callee);
             }
             let diagnostic = match dims::verdict(&expected_expr, &actual_expr) {
                 Verdict::CannotProve if names_differ && !is_opaque(&expected_expr) && !is_opaque(&actual_expr) => {
@@ -10918,18 +10938,26 @@ fn plain_mismatch(span: Span, prefix: &str, expected: &Type, actual: &Type) -> D
     if *expected == Type::String && is_text(actual) {
         return diagnostic.with_note("a `&string` is part of another string; `.clone()` copies it into its own");
     }
+    if let (Type::Struct(name, items), Some((elem, _))) = (expected, actual.as_array())
+        && name == "Vec"
+        && items.first() == Some(elem)
+    {
+        return diagnostic.with_note(format!(
+            "an array is not a `Vec`; collect it into one: `[a, b].into_iter().collect<{}>()`",
+            expected.name()
+        ));
+    }
     diagnostic
 }
 
 fn with_explicit_param_fix(
     mut diagnostic: Diagnostic,
-    span: Span,
     param: &str,
     value: Option<i64>,
     substitutions: &HashMap<String, Type>,
-    callee: Option<(&str, &[String])>,
+    callee: Option<(Span, &str, &[String])>,
 ) -> Diagnostic {
-    if let Some((name, generics)) = callee {
+    if let Some((call, name, generics)) = callee {
         let args = generics
             .iter()
             .map(|generic| match (generic == param, value, substitutions.get(generic)) {
@@ -10939,10 +10967,10 @@ fn with_explicit_param_fix(
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let insert = span.start() + name.rsplit("::").next().unwrap_or(name).len();
+        let insert = call.start() + name.rsplit("::").next().unwrap_or(name).len();
         diagnostic = diagnostic.with_fix(
             format!("pass `{param}` explicitly: `{name}<{args}>(..)`"),
-            vec![paco_diag::Edit::new(Span::new(span.file_id(), insert, insert), format!("<{args}>"))],
+            vec![paco_diag::Edit::new(Span::new(call.file_id(), insert, insert), format!("<{args}>"))],
         );
     } else {
         diagnostic = diagnostic.with_note(format!("pass `{param}` explicitly"));
