@@ -4661,6 +4661,12 @@ impl<'a> Lowerer<'a> {
             self.push(Statement::Assign(Place::Local(clone), Rvalue::Clone(place)));
             return Operand::Move(Place::Local(clone));
         }
+        if method == "clone"
+            && matches!(equality::strip_all_borrows(&receiver_ty), Type::Struct(name, _) if self.is_sender(name))
+        {
+            let place = self.lower_place_through_borrows(receiver);
+            return self.clone_place(place, equality::strip_all_borrows(&receiver_ty));
+        }
         self.lower_method_call_with(receiver, method, args, call_expr, false, None)
     }
 

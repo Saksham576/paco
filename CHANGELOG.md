@@ -10,6 +10,8 @@ prints it.
 
 ### Fixed
 
+- `tx.clone()` makes another sender of a channel, as the guide says. It was "method not
+  found" ([#628](https://github.com/pacolang/paco/issues/628)).
 - `paco build script` and `paco clean script`, with a source file that has no
   extension, refuse to run. They wrote the executable over the source and deleted it
   ([#616](https://github.com/pacolang/paco/issues/616)).
