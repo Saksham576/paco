@@ -119,58 +119,70 @@ fn aarch64_conformance_matches_the_host_under_qemu() {
     }
     let target = format!("{}-unknown-linux", foreign_arch());
     let conformance = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
-    let mut failures = Vec::new();
-    for test in paco_test_harness::discover_golden_tests(&conformance, 2).unwrap() {
-        if !test.build
-            || test.kind != paco_test_harness::TestKind::Run
-            || test.platform_skip().is_some()
-            || matches!(test.status, paco_test_harness::GoldenStatus::Skipped { .. })
-        {
-            continue;
-        }
-        for &backend in crate::backends() {
-            let flags = ["--backend", backend];
-            for release in [false, true] {
-                let expected = test.expected_run(release).stdout;
-                let work = crate::conformance::work_dir(&test.path, &format!("qemu-{backend}-{release}"));
-                let input = work.join("input.paco");
-                let mut args = vec!["--target", target.as_str(), "--link", "static", flags[0], flags[1]];
-                if release {
-                    args.push("--release");
-                }
-                let build = paco_build(&input, &args);
-                let stderr = String::from_utf8_lossy(&build.stderr);
-                if stderr.contains("PACO-E0804")
-                    || (!crate::llvm_backend() && stderr.contains(crate::conformance::LLVM_MISSING))
-                {
-                    continue;
-                }
-                if !build.status.success() {
-                    failures.push(format!("{} {args:?}: {stderr}", test.path.display()));
-                    continue;
-                }
-                let run = match paco_test_harness::run_for_target(
-                    &input.with_extension(std::env::consts::EXE_EXTENSION),
-                    &target,
-                    None,
-                    |command| {
-                        paco_driver::output_with_stdin(
-                            command.current_dir(&work),
-                            &crate::conformance::stdin_of(&test.path),
-                        )
-                    },
-                ) {
-                    paco_test_harness::TargetRun::Ran(run) => run,
-                    paco_test_harness::TargetRun::Skipped(message) => {
-                        eprintln!("{message}");
-                        return;
-                    }
-                };
-                if paco_test_harness::strip_dir(&String::from_utf8_lossy(&run.stdout), &work) != expected {
-                    failures.push(format!("{} {args:?}: stdout differs", test.path.display()));
-                }
-            }
-        }
+    let tests: Vec<_> = paco_test_harness::discover_golden_tests(&conformance, 2)
+        .unwrap()
+        .into_iter()
+        .filter(|test| {
+            test.build
+                && test.kind == paco_test_harness::TestKind::Run
+                && test.platform_skip().is_none()
+                && !matches!(test.status, paco_test_harness::GoldenStatus::Skipped { .. })
+        })
+        .collect();
+    crate::conformance::for_each_case(&tests, |test| {
+        let failures: Vec<String> = crate::backends()
+            .iter()
+            .flat_map(|&backend| [false, true].map(|release| run_under_qemu(test, &target, backend, release)))
+            .filter_map(Result::err)
+            .collect();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    });
+}
+
+/// Builds `test` for `target` and compares what it prints under qemu with what
+/// the case expects. A leg that this host can't build or run is not a failure.
+fn run_under_qemu(
+    test: &paco_test_harness::GoldenTest,
+    target: &str,
+    backend: &str,
+    release: bool,
+) -> Result<(), String> {
+    let work = crate::conformance::work_dir(&test.path, &format!("qemu-{backend}-{release}"));
+    let input = work.join("input.paco");
+    let mut args = vec!["--target", target, "--link", "static", "--backend", backend];
+    if release {
+        args.push("--release");
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let build = paco_build(&input, &args);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    if stderr.contains("PACO-E0804") || (!crate::llvm_backend() && stderr.contains(crate::conformance::LLVM_MISSING)) {
+        return Ok(());
+    }
+    if !build.status.success() {
+        return Err(format!("{args:?}: {stderr}"));
+    }
+    let run = paco_test_harness::run_for_target(
+        &input.with_extension(std::env::consts::EXE_EXTENSION),
+        target,
+        None,
+        |command| {
+            let command = command.current_dir(&work).envs(&test.env);
+            paco_driver::output_with_stdin(command, &crate::conformance::stdin_of(&test.path))
+        },
+    );
+    let run = match run {
+        paco_test_harness::TargetRun::Ran(run) => run,
+        paco_test_harness::TargetRun::Skipped(message) => {
+            eprintln!("{message}");
+            return Ok(());
+        }
+    };
+    let stdout = paco_test_harness::strip_dir(&String::from_utf8_lossy(&run.stdout), &work);
+    if stdout == test.expected_run(release).stdout {
+        return Ok(());
+    }
+    Err(format!(
+        "{args:?}: stdout differs; a program that starts itself needs `qemu-user-binfmt` installed\n{stdout}{}",
+        String::from_utf8_lossy(&run.stderr)
+    ))
 }

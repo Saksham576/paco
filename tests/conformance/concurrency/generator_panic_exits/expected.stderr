@@ -1,0 +1,3 @@
+panic at input.paco:12:5: boom
+   at failing (input.paco:12:5)
+   at main (input.paco:16:5)

@@ -71,12 +71,37 @@ struct Resolver {
         for item in &module_.items {
             match item {
                 ast::Item::Fn(function) => self.function(function, &no_params),
-                ast::Item::Struct(decl) => self.functions_of(&decl.fns, &decl.generics),
-                ast::Item::Enum(decl) => self.functions_of(&decl.fns, &decl.generics),
-                ast::Item::Methods(block) => self.functions_of(&block.fns, &block.generics),
+                ast::Item::Struct(decl) => {
+                    self.constants(&decl.consts);
+                    self.functions_of(&decl.fns, &decl.generics);
+                }
+                ast::Item::Enum(decl) => {
+                    self.constants(&decl.consts);
+                    self.functions_of(&decl.fns, &decl.generics);
+                }
+                ast::Item::Methods(block) => {
+                    self.constants(&block.consts);
+                    self.functions_of(&block.fns, &block.generics);
+                }
+                ast::Item::Const(decl) => self.constant(decl),
                 _ => {}
             }
         }
+    }
+
+    fn constants(&mut self, constants: &Vec<ast::ConstDecl>) {
+        for constant in constants {
+            self.constant(constant);
+        }
+    }
+
+    /// An initializer has no parameters; a `comptime` block in it can still
+    /// bind locals.
+    fn constant(&mut self, constant: &ast::ConstDecl) {
+        self.scopes.clear();
+        self.scopes.push(Map::new());
+        self.expr(&constant.value);
+        self.scopes.clear();
     }
 
     fn functions_of(&mut self, fns: &Vec<ast::FnDecl>, owner_params: &Vec<ast::GenericParam>) {
@@ -193,7 +218,8 @@ struct Resolver {
                 self.exprs(args);
             }
             ast::Expr::AssociatedCall { args, .. } => self.exprs(args),
-            ast::Expr::Tuple(items, _) => self.exprs(items),
+            ast::Expr::Tuple(items, _) | ast::Expr::Array(items, _) => self.exprs(items),
+            ast::Expr::ArrayRepeat { value, .. } => self.expr(value),
             ast::Expr::Binary { left, right, .. } => {
                 self.expr(left);
                 self.expr(right);
@@ -264,17 +290,13 @@ struct Resolver {
 
     fn select_arm(&mut self, arm: &ast::SelectArm) {
         self.scopes.push(Map::new());
-        if let ast::Expr::Assign { target, value, .. } = &arm.operation {
-            self.expr(value);
-            if let ast::Expr::Ident(name, span) = &**target {
-                if self.reports {
-                    check_reserved_name(name, *span, &mut self.reporter);
-                }
-                let mut bound: Map<string, LocalId> = Map::new();
-                self.bind(name, *span, &Map::new(), &mut bound);
-            }
-        } else {
-            self.expr(&arm.operation);
+        match arm.timeout() {
+            Some(limit) => self.expr(limit),
+            None => self.expr(&arm.operation),
+        }
+        if let Some(binding) = &arm.binding {
+            self.reserve_pattern(binding);
+            self.bind_all(binding);
         }
         self.block(&arm.body);
         let _ = self.scopes.pop();

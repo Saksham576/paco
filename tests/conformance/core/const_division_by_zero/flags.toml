@@ -1,4 +1,3 @@
-kind = "run"
+kind = "fail"
 feature_min = 2
 build = true
-exit = 101

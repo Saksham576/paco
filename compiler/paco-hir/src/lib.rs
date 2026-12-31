@@ -258,7 +258,7 @@ impl Lowerer {
                     self.record_expr_ref(owner, arg);
                 }
             }
-            Expr::Tuple(items, _) => {
+            Expr::Tuple(items, _) | Expr::Array(items, _) => {
                 for item in items {
                     self.record_expr_ref(owner, item);
                 }
@@ -273,6 +273,7 @@ impl Lowerer {
             | Expr::Splice(expr, _)
             | Expr::Yield(expr, _)
             | Expr::Borrow { expr, .. }
+            | Expr::ArrayRepeat { value: expr, .. }
             | Expr::Try { expr, .. } => self.record_expr_ref(owner, expr),
             // `quote { .. }`'s own body (`phase-9-comptime` Decision 7) is
             // a comptime-only template, not ordinary reachable code — its

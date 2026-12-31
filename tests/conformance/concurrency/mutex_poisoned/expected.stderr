@@ -1,0 +1,4 @@
+panic at input.paco:6:9: boom
+   at <closure> (input.paco:6:9)
+   at bad (input.paco:4:5)
+   at <spawned task> (input.paco:12:19)

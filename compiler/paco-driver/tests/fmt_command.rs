@@ -16,6 +16,34 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn fmt_previews_match_and_leave_an_unformatted_file_byte_for_byte() {
+    let root = tempfile::tempdir().expect("temp dir should be creatable");
+    let cache = root.path().join("cache");
+    let file = root.path().join("main.paco");
+    let source = b"module  main;\n\nfn main(){print(1);}\n";
+    fs::write(&file, source).unwrap();
+
+    let plain = paco(root.path(), &cache, &["fmt", "main.paco"]);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    assert_eq!(fs::read(&file).unwrap(), source);
+    assert_ne!(plain.stdout.as_slice(), source);
+
+    let json = paco(root.path(), &cache, &["fmt", "main.paco", "--json"]);
+    assert!(json.status.success(), "{}", text(&json.stderr));
+    assert_eq!(fs::read(&file).unwrap(), source);
+
+    let stdout = text(&json.stdout);
+    let formats: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["type"] == "format")
+        .collect();
+    assert_eq!(formats.len(), 1, "{stdout}");
+    assert_eq!(formats[0]["changed"], true);
+    assert_eq!(formats[0]["formatted"], text(&plain.stdout));
+}
+
+#[test]
 fn fmt_write_keeps_every_comment_and_is_idempotent() {
     let root = tempfile::tempdir().expect("temp dir should be creatable");
     let cache = root.path().join("cache");

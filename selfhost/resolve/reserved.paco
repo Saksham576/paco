@@ -52,7 +52,16 @@ fn check_reserved_pattern(pattern: &ast::Pat, reporter: &mut diag::Reporter) {
 fn check_reserved_declarations(module_: &ast::Module, reporter: &mut diag::Reporter) {
     for item in &module_.items {
         match item {
-            ast::Item::Fn(function) => check_reserved_name(&function.name, function.span, reporter),
+            ast::Item::Fn(function) => {
+                check_reserved_name(&function.name, function.span, reporter);
+                if function.name == ast::OFFSET_OF {
+                    reporter.push(diag::Diagnostic::error(
+                        "PACO-E0379",
+                        function.span,
+                        "`offset_of` is a prelude function whose argument is the name of a field; choose another name",
+                    ));
+                }
+            }
             ast::Item::Const(decl) => check_reserved_name(&decl.name, decl.span, reporter),
             ast::Item::Struct(decl) => {
                 check_reserved_name(&decl.name, decl.span, reporter);

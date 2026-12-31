@@ -1,0 +1,4 @@
+error[PACO-E0383] input.paco:4:5: the value of constant `Tile::WIDTH` depends on itself
+error[PACO-E0383] input.paco:7:1: the value of constant `AREA` depends on itself
+error[PACO-E0383] input.paco:8:1: the value of constant `HEIGHT` depends on itself
+error[PACO-E0383] input.paco:9:1: the value of constant `TWICE` depends on itself

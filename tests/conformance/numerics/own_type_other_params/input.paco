@@ -1,0 +1,76 @@
+struct M<const R: int, const C: int> {
+    n: i64,
+
+    pub fn new() -> Self {
+        M { n: R * 10 + C }
+    }
+
+    pub fn wrapped() -> Option<Self> {
+        Some(M { n: R * 10 + C })
+    }
+
+    pub fn swap(&self) -> M<C, R> {
+        M<C, R>::new()
+    }
+
+    pub fn shift<const N: int>(&self) -> M<C, N> {
+        M<C, N>::new()
+    }
+
+    pub fn wide<const N: int>(&self) -> Option<M<R, N>> {
+        M<R, N>::wrapped()
+    }
+
+    pub fn square(&self) -> M<C, C> {
+        M<C, C>::new()
+    }
+
+    pub fn grown(&self) -> M<C + 1, R * 2> {
+        M<C + 1, R * 2>::new()
+    }
+
+    pub fn local<const N: int>(&self, other: &M<N, N>) -> i64 {
+        let x = M<C, N>::new();
+        let y = M<N, R>::new();
+        x.n * 100 + y.n
+    }
+}
+
+struct B<T, U> {
+    t: Vec<T>,
+    u: Vec<U>,
+
+    pub fn new() -> Self {
+        B { t: Vec::new(), u: Vec::new() }
+    }
+
+    pub fn swap(&self) -> B<U, T> {
+        B<U, T>::new()
+    }
+
+    pub fn shift<V>(&self) -> B<U, V> {
+        B<U, V>::new()
+    }
+}
+
+fn main() {
+    let m = M<2, 3>::new();
+    print(m.swap().n);
+    print(m.shift<7>().n);
+    match m.wide<8>() {
+        Some(w) => print(w.n),
+        None => print("none"),
+    }
+    print(m.square().n);
+    print(m.local(&M<4, 4>::new()));
+    print(m.grown().n);
+    let b = B<i64, string>::new();
+    let mut s = b.swap();
+    s.t.push("text");
+    s.u.push(1);
+    print(s.t[0]);
+    let mut v = b.shift<bool>();
+    v.t.push("more");
+    v.u.push(true);
+    print(v.u[0]);
+}

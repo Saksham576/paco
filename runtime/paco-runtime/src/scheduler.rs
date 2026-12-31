@@ -1,11 +1,13 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 
 use crate::blocking::BlockingPool;
-use crate::io::IoDriver;
-use crate::join::JoinHandle;
+use crate::io::{IoDriver, Signal, Wake};
+use crate::join::{Finish, JoinHandle};
+use crate::scope::Scope;
 use crate::task::{self, TaskPoll, TaskRef};
 
 pub(crate) struct SchedulerShared {
@@ -41,6 +43,7 @@ pub struct Runtime {
     workers: Vec<std::thread::JoinHandle<()>>,
     blocking: BlockingPool,
     io: Arc<IoDriver>,
+    root: Arc<Scope>,
 }
 
 impl Runtime {
@@ -65,23 +68,86 @@ impl Runtime {
             })
             .collect();
 
-        Self { shared, workers: handles, blocking: BlockingPool::new(), io: IoDriver::start() }
+        let io = IoDriver::start();
+        let root = Scope::new(shared.clone(), io.clone(), None);
+        Self { shared, workers: handles, blocking: BlockingPool::new(), io, root }
     }
 
+    /// The scope of the tasks started outside every other one.
+    pub fn root_scope(&self) -> &Arc<Scope> {
+        &self.root
+    }
+
+    /// Opens a scope on the calling task, inside its current one. The same task
+    /// has to [`close`](Scope::close) it, after those it opens later.
+    pub fn open_scope(&self) -> Arc<Scope> {
+        let scope = Scope::new(self.shared.clone(), self.io.clone(), Some(self.current_scope()));
+        crate::locals::with(|locals| locals.scopes.push(scope.clone()));
+        scope
+    }
+
+    /// The scope a task started by the caller belongs to.
+    pub(crate) fn current_scope(&self) -> Arc<Scope> {
+        crate::locals::with(|locals| locals.scopes.last().or(locals.owner()).cloned())
+            .unwrap_or_else(|| self.root.clone())
+    }
+
+    /// The most jobs that run at once; more wait in a queue.
+    pub fn limit_blocking(&mut self, threads: std::num::NonZeroUsize) {
+        self.blocking = BlockingPool::with_threads(threads);
+    }
+
+    /// Runs `f` on the blocking pool, in the caller's current scope.
     pub fn spawn_blocking<T, F>(&self, f: F) -> JoinHandle<T>
     where
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
     {
-        self.blocking.spawn(self, f)
+        self.blocking.spawn(self, &self.current_scope(), f)
+    }
+
+    /// Runs `f` on the blocking pool for the runtime's own purposes: no scope
+    /// waits for it or cancels it.
+    pub fn run_blocking<T, F>(&self, f: F) -> JoinHandle<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        self.blocking.run(self, f)
     }
 
     pub fn wait_readable(&self, source: &impl crate::io::Source) -> std::io::Result<()> {
-        self.io.wait_readable(source, &self.shared)
+        self.io.wait_readable(source, None, None, &self.shared).map(|_| ())
+    }
+
+    /// Suspends the caller until `source` can be read, `deadline` passes or
+    /// `stop` fires, whichever comes first.
+    pub fn wait_readable_until(
+        &self,
+        source: &impl crate::io::Source,
+        deadline: Option<Instant>,
+        stop: Option<&Signal>,
+    ) -> std::io::Result<Wake> {
+        self.io.wait_readable(source, deadline, stop, &self.shared)
     }
 
     pub fn wait_writable(&self, source: &impl crate::io::Source) -> std::io::Result<()> {
-        self.io.wait_writable(source, &self.shared)
+        self.io.wait_writable(source, None, None, &self.shared).map(|_| ())
+    }
+
+    /// As `wait_readable_until`, for writing.
+    pub fn wait_writable_until(
+        &self,
+        source: &impl crate::io::Source,
+        deadline: Option<Instant>,
+        stop: Option<&Signal>,
+    ) -> std::io::Result<Wake> {
+        self.io.wait_writable(source, deadline, stop, &self.shared)
+    }
+
+    /// Suspends the caller until `signal` fires, or until `deadline` passes.
+    pub fn wait_signal(&self, signal: &Signal, deadline: Option<Instant>) -> Wake {
+        self.io.wait_signal(signal, deadline, &self.shared)
     }
 
     /// Suspends the calling task (or, outside the scheduler, the calling
@@ -97,22 +163,32 @@ impl Runtime {
 
     /// Suspends the calling task (or, outside the scheduler, the calling
     /// thread) until `deadline`, without blocking a worker.
-    pub fn sleep_until(&self, deadline: std::time::Instant) {
+    pub fn sleep_until(&self, deadline: Instant) {
         self.io.sleep_until(deadline, &self.shared)
+    }
+
+    pub(crate) fn io(&self) -> &crate::io::IoDriver {
+        &self.io
     }
 
     pub(crate) fn shared(&self) -> &Arc<SchedulerShared> {
         &self.shared
     }
 
-    pub(crate) fn spawn_raw<F>(&self, body: F) -> TaskRef
-    where
+    /// `created` runs on the new task before any worker can.
+    pub(crate) fn spawn_raw<F>(
+        &self,
+        body: F,
+        completion: Arc<dyn Finish>,
+        owner: Arc<Scope>,
+        created: impl FnOnce(&TaskRef),
+    ) where
         F: FnOnce() + Send + 'static,
     {
         self.shared.active.fetch_add(1, Ordering::AcqRel);
-        let task = task::spawn_task(body);
-        self.shared.enqueue(task.clone());
-        task
+        let task = task::spawn_task(body, completion, owner);
+        created(&task);
+        self.shared.enqueue(task);
     }
 
     /// Blocks the calling (non-task) thread until every spawned task has
@@ -142,6 +218,7 @@ impl Drop for Runtime {
 }
 
 fn worker_loop(local: Worker<TaskRef>, shared: Arc<SchedulerShared>) {
+    let _overflow = crate::overflow::ThreadGuard::install();
     let mut ran_a_task = false;
     loop {
         if shared.shutdown.load(Ordering::Acquire) {
@@ -191,6 +268,10 @@ fn find_task(local: &Worker<TaskRef>, shared: &SchedulerShared) -> Option<TaskRe
 fn park(shared: &Arc<SchedulerShared>) {
     let (lock, cv) = &shared.parked;
     let mut parked = lock.lock().expect("park lock is never held across a panic");
+    // A task enqueued since this worker looked found nobody parked to wake.
+    if !shared.injector.is_empty() {
+        return;
+    }
     *parked += 1;
     let (guard, _timeout) =
         cv.wait_timeout(parked, std::time::Duration::from_millis(10)).expect("park lock is never held across a panic");

@@ -1,0 +1,60 @@
+module main;
+
+trait Pick {
+    fn pick(&self, k: &i64) -> &i64;
+}
+
+struct Table {
+    rows: Vec<i64>,
+    n: i64,
+
+    fn argument(&self, at: &i64) -> &i64 { at }
+
+    fn wrapped(&self, at: &i64) -> Option<&i64> { Some(at) }
+
+    fn by_local(&self, at: &i64) -> &i64 {
+        let copy = at;
+        if *copy > 1 { return copy; }
+        &self.n
+    }
+
+    fn by_loop(&self, list: &Vec<i64>) -> &i64 {
+        let mut best = &self.n;
+        for x in list.iter() {
+            if *x > *best { best = x; }
+        }
+        best
+    }
+
+    fn by_match(&self, at: Option<&i64>) -> &i64 {
+        match at { Some(x) => x, None => &self.n }
+    }
+
+    fn receiver<'a>(&self, at: &'a i64) -> &'a i64 { &self.n }
+
+    fn kept<'a>(&self, at: &'a i64) -> Option<&'a i64> { Some(at) }
+
+    fn first(table: &Table) -> &i64 { &table.n }
+}
+
+methods Table: Pick {
+    fn pick<'a>(&self, k: &'a i64) -> &'a i64 { k }
+}
+
+fn other<'a>(x: &'a i64, y: &i64) -> &'a i64 { y }
+
+fn make() -> Table { Table { rows: Vec::new(), n: 1 } }
+
+fn main() {
+    let t = make();
+    let kept = {
+        let at = 5;
+        t.kept(&at)
+    };
+    print(kept);
+    let first = {
+        let t = make();
+        Table::first(&t)
+    };
+    print(*first);
+}

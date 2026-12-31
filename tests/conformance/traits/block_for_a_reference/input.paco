@@ -1,0 +1,17 @@
+trait T {
+    fn f(&self) -> i64;
+}
+
+methods &i64: T {
+    fn f(&self) -> i64 {
+        0
+    }
+}
+
+methods<E> &mut Vec<E>: T {
+    fn f(&self) -> i64 {
+        0
+    }
+}
+
+fn main() {}

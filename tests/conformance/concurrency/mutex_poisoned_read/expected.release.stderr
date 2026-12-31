@@ -1,0 +1,2 @@
+panic at input.paco:6:9: boom
+panic at input.paco:13:11: `Mutex` is poisoned: a task panicked while updating it

@@ -32,6 +32,36 @@ pub struct LinkLibrary {
     pub kind: Option<LinkKind>,
 }
 
+/// Which names the linker leaves out of the executable. It has no effect on
+/// PE, which keeps them in a separate file, nor on a `PACO_SANITIZE` build,
+/// whose reports read them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strip {
+    None,
+    /// The debug information; the symbol table stays.
+    Debug,
+    /// The debug information and the symbol table.
+    All,
+}
+
+impl Strip {
+    fn elf_flags(self) -> &'static [&'static str] {
+        match self {
+            Strip::None => &[],
+            Strip::Debug => &["--strip-debug"],
+            Strip::All => &["--strip-all"],
+        }
+    }
+
+    fn macho_flags(self) -> &'static [&'static str] {
+        match self {
+            Strip::None => &[],
+            Strip::Debug => &["-S"],
+            Strip::All => &["-S", "-x"],
+        }
+    }
+}
+
 pub struct LinkRequest<'a> {
     pub objects: &'a [PathBuf],
     /// Objects supplied by the caller, such as a conformance case's compiled
@@ -50,6 +80,7 @@ pub struct LinkRequest<'a> {
     /// Whether the objects carry debug line tables that panic traces read;
     /// on macOS they are collected into `<output>.dwarf`.
     pub debug: bool,
+    pub strip: Strip,
 }
 
 /// The oldest macOS release Paco programs and the runtime target.
@@ -90,6 +121,7 @@ pub fn static_arguments(toolchain: &Toolchain, request: &LinkRequest<'_>) -> Res
     let component = |file: &str| toolchain.component(request.target, file).map(|path| path.display().to_string());
     let mut arguments: Vec<String> =
         ["-static", "--threads=1", "--eh-frame-hdr", "--gc-sections", "-z", "noexecstack"].map(String::from).to_vec();
+    arguments.extend(request.strip.elf_flags().iter().map(ToString::to_string));
     arguments.extend(["--defsym=main=paco_rt_main".to_string(), "--undefined=paco_rt_main".to_string()]);
     arguments.extend([component("crt1.o")?, component("crti.o")?, component("crtbegin.o")?]);
     arguments.extend(request.objects.iter().map(|path| path.display().to_string()));
@@ -133,6 +165,7 @@ pub fn dynamic_arguments(toolchain: &Toolchain, request: &LinkRequest<'_>) -> Re
     ]
     .map(String::from)
     .to_vec();
+    arguments.extend(request.strip.elf_flags().iter().map(ToString::to_string));
     if request.sysroot.is_some() {
         arguments.push(format!("--sysroot={}", root.display()));
     }
@@ -290,6 +323,7 @@ fn link_macho(toolchain: &Toolchain, request: &LinkRequest<'_>) -> Result<(), St
         .args(["-flavor", "darwin", "-arch", arch, "-platform_version", "macos"])
         .args([MACOS_DEPLOYMENT_TARGET, MACOS_DEPLOYMENT_TARGET, "-syslibroot"])
         .arg(&sdk)
+        .args(request.strip.macho_flags())
         .args(request.objects);
     for object in request.extra_objects {
         command.arg(object);
@@ -510,6 +544,7 @@ mod tests {
             target,
             sysroot: None,
             debug: false,
+            strip: Strip::None,
         };
         let arguments = static_arguments(&toolchain, &request).unwrap();
         let names: Vec<&str> = arguments
@@ -553,6 +588,7 @@ mod tests {
             target: host_triple(),
             sysroot: Some(sysroot.path()),
             debug: false,
+            strip: Strip::None,
         };
         let error = dynamic_arguments(&Toolchain::locate(), &request).unwrap_err();
         assert!(error.contains("PACO-E0802") && error.contains("libc.so.6") && error.contains("--sysroot"), "{error}");
@@ -595,6 +631,7 @@ mod tests {
             target: host_triple(),
             sysroot: Some(sysroot.path()),
             debug: false,
+            strip: Strip::None,
         };
         let arguments = dynamic_arguments(&Toolchain::locate(), &request).unwrap();
         assert!(arguments.iter().any(|argument| argument.ends_with("libfix.a")), "{arguments:?}");
@@ -623,6 +660,7 @@ mod tests {
             target: host_triple(),
             sysroot: Some(sysroot.path()),
             debug: false,
+            strip: Strip::None,
         };
         let error = dynamic_arguments(&Toolchain::locate(), &request).unwrap_err();
         assert!(error.contains("PACO-E0803") && error.contains("libfix"), "{error}");

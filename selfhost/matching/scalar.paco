@@ -5,13 +5,13 @@ use pacoc/text;
 use stdlib::string;
 
 /// An integer from `-u64::MAX` to `u64::MAX`, the ones a literal can write.
-#[derive(Copy)]
-struct Position {
-    negative: bool,
-    magnitude: u64,
+#[derive(Copy, Clone, Eq)]
+pub struct Position {
+    pub negative: bool,
+    pub magnitude: u64,
 
     /// Zero has no sign.
-    fn new(negative: bool, magnitude: u64) -> Position {
+    pub fn new(negative: bool, magnitude: u64) -> Position {
         Position { negative: negative && magnitude > 0, magnitude }
     }
 
@@ -26,6 +26,24 @@ struct Position {
         !other.at_most(&self)
     }
 
+    /// The next integer; there is one unless this is `u64::MAX`.
+    fn next(&self) -> Position {
+        if self.negative {
+            Position::new(true, self.magnitude - 1)
+        } else {
+            Position { negative: false, magnitude: self.magnitude + 1 }
+        }
+    }
+
+    /// The integer before; there is one unless this is `-u64::MAX`.
+    fn previous(&self) -> Position {
+        if self.negative || self.magnitude == 0 {
+            Position { negative: true, magnitude: self.magnitude + 1 }
+        } else {
+            Position { negative: false, magnitude: self.magnitude - 1 }
+        }
+    }
+
     fn text(&self) -> string {
         let sign = if self.negative { "-" } else { "" };
         sign + self.magnitude.to_string()
@@ -34,7 +52,7 @@ struct Position {
 
 /// A literal that has a place in an order: an integer, or a character by its
 /// code point.
-#[derive(Copy)]
+#[derive(Copy, Clone)]
 enum Scalar {
     Int(Position),
     Char(char),
@@ -61,7 +79,7 @@ enum Scalar {
     }
 }
 
-#[derive(Copy)]
+#[derive(Copy, Clone)]
 struct ScalarRange {
     start: Scalar,
     end: Scalar,
@@ -74,21 +92,22 @@ struct ScalarRange {
         if self.inclusive { end.below(&start) } else { end.at_most(&start) }
     }
 
-    fn contains(&self, other: &ScalarRange) -> bool {
-        if self.is_empty() || other.is_empty() {
-            return false;
+    /// Its first and last values, if it has any.
+    fn ends(&self) -> Option<Piece> {
+        if self.is_empty() {
+            return None;
         }
         let end = self.end.position();
-        let other_end = other.end.position();
-        let ends_inside = if self.inclusive == other.inclusive {
-            other_end.at_most(&end)
-        } else if self.inclusive {
-            // `..e` ends at `e - 1`.
-            other_end.at_most(&end) || is_next(&end, &other_end)
-        } else {
-            other_end.below(&end)
-        };
-        ends_inside && self.start.position().at_most(&other.start.position())
+        let last = if self.inclusive { end } else { end.previous() };
+        Some(Piece { first: self.start.position(), last })
+    }
+
+    /// The part of `span` the range holds, if any.
+    fn clip(&self, span: &Piece) -> Option<Piece> {
+        let ends = self.ends()?;
+        let first = if ends.first.at_most(&span.first) { span.first } else { ends.first };
+        let last = if ends.last.at_most(&span.last) { ends.last } else { span.last };
+        if first.at_most(&last) { Some(Piece { first, last }) } else { None }
     }
 
     fn text(&self) -> string {
@@ -99,14 +118,6 @@ struct ScalarRange {
         }
         if self.start.is_char() == self.end.is_char() && start == end { start } else { start + "..=" + end }
     }
-}
-
-/// Whether `b` is `a + 1`.
-fn is_next(a: &Position, b: &Position) -> bool {
-    if a.negative {
-        return b.magnitude == a.magnitude - 1 && (b.negative || b.magnitude == 0);
-    }
-    !b.negative && b.magnitude > 0 && b.magnitude - 1 == a.magnitude
 }
 
 fn scalar_of(literal: &ast::Literal) -> Option<Scalar> {

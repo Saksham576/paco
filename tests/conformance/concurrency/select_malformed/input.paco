@@ -1,0 +1,38 @@
+use stdlib::time;
+
+struct Queue {
+    next: i64,
+
+    fn recv(&self) -> i64 {
+        self.next
+    }
+}
+
+fn main() {
+    let (tx, rx) = channel<i64>(capacity: 1);
+    let limit = time::Duration::millis(1);
+    let queue = Queue { next: 1 };
+    select {}
+    select {
+        timeout(limit) => {}
+        timeout(limit) => {}
+    }
+    select {
+        timeout(limit) => {}
+        default => {}
+    }
+    select {
+        v = rx.recv() => {}
+        timeout(5) => {}
+    }
+    select {
+        v = print(1) => {}
+    }
+    select {
+        v = queue.recv() => {}
+    }
+    select {
+        v = rx.recv() => 1,
+        default => "none",
+    }
+}

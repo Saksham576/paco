@@ -1,0 +1,26 @@
+use stdlib::time;
+
+fn numbers(n: i64) -> Vec<i64> {
+    (0..n).collect()
+}
+
+fn main() {
+    let list = numbers(3);
+    let (tx, rx) = channel<i64>(capacity: 1);
+    let (ready, start) = channel<i64>(capacity: 1);
+    let _ = spawn {
+        let _ = start.recv();
+        time::sleep(time::Duration::millis(20 as u64));
+        let _ = tx.send(1);
+    };
+    scope(|s| {
+        let borrowed = &list;
+        s.spawn(|| {
+            let _ = rx.recv();
+            print(borrowed.len())
+        });
+        print("closure ends");
+        let _ = ready.send(1);
+    });
+    print("scope ends");
+}

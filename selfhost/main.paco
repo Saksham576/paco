@@ -10,9 +10,23 @@ use stdlib::env;
 use stdlib::io;
 
 /// `pacoc tokens|ast|locals|matches <file>`: the dump on stdout, or the
-/// diagnostics on stderr and exit status 1. `pacoc resolve <file>` only reports: names from
-/// another module are unknown to it.
+/// diagnostics on stderr and exit status 1. `pacoc resolve <file>` only
+/// reports: names from another module are unknown to it.
+///
+/// The deepest tree the parser accepts needs more stack than the main thread
+/// has, and only a task's can be made larger: with `PACO_TASK_STACK` set, the
+/// work is done in a task.
 fn main() {
+    if env::var(&"PACO_TASK_STACK").is_some() {
+        if (spawn run()).join().is_err() {
+            env::exit(101);
+        }
+    } else {
+        run();
+    }
+}
+
+fn run() {
     let args = env::args();
     if args.len() != 3 || !is_command(&args[1]) {
         fail("usage: pacoc tokens|ast|resolve|locals|matches <file>\n", 2);

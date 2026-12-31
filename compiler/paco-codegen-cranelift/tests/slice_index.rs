@@ -93,6 +93,7 @@ fn build_and_run(extra_statements: impl FnOnce(Local, Local, Local, Local, Local
         profile: Profile::Debug,
         param_count: 0,
         extern_c: false,
+        generator_params: None,
         return_ty: Type::Int(IntWidth::I64),
         span: paco_span::Span::new_root(0, 0),
         spans: Vec::new(),
@@ -170,7 +171,7 @@ fn slice_indexing_emits_an_unconditional_bounds_check_panic() {
         ],
         blocks: vec![BasicBlock {
             statements: vec![
-                Statement::Assign(Place::Local(desc), Rvalue::RawAlloc { size: 16 }),
+                Statement::Assign(Place::Local(desc), Rvalue::RawAlloc { size: 16, align: 8, offset: 0 }),
                 Statement::Assign(Place::Local(buf), Rvalue::Use(Operand::Copy(Place::Local(desc)))),
                 Statement::Assign(
                     Place::Local(x),
@@ -185,6 +186,7 @@ fn slice_indexing_emits_an_unconditional_bounds_check_panic() {
         profile: Profile::Debug,
         param_count: 0,
         extern_c: false,
+        generator_params: None,
         return_ty: elem_ty,
         span: paco_span::Span::new_root(0, 0),
         spans: Vec::new(),

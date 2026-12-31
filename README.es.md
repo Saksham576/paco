@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pacolang/paco/releases"><img alt="Última versión, incluidas las versiones beta" src="https://img.shields.io/github/v/release/pacolang/paco?include_prereleases&amp;label=release&amp;color=476527&amp;labelColor=24292f"></a>
+  <a href="https://github.com/pacolang/paco/releases"><img alt="Última versión, incluidas las candidatas a lanzamiento" src="https://img.shields.io/github/v/release/pacolang/paco?include_prereleases&amp;label=release&amp;color=476527&amp;labelColor=24292f"></a>
   <a href="https://github.com/pacolang/paco/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI de la rama main" src="https://img.shields.io/github/actions/workflow/status/pacolang/paco/ci.yml?branch=main&amp;label=CI&amp;labelColor=24292f"></a>
   <a href="#historial-de-estrellas"><img alt="Estrellas en GitHub" src="https://img.shields.io/github/stars/pacolang/paco?style=flat&amp;color=9c6200&amp;labelColor=24292f"></a>
   <a href="LICENSE"><img alt="Licencia" src="https://img.shields.io/github/license/pacolang/paco?color=38675b&amp;labelColor=24292f"></a>
@@ -18,6 +18,7 @@
   <a href="https://pacolang.org/">Sitio web</a> ·
   <a href="https://pacolang.org/docs/">Documentación</a> ·
   <a href="https://github.com/pacolang/examples">Ejemplos</a> ·
+  <a href="CONTRIBUTING.md">Contribuir</a> ·
   <a href="docs/design/spec.md">Especificación</a> ·
   <a href="CHANGELOG.md">Novedades</a>
 </p>
@@ -33,7 +34,7 @@ https://github.com/user-attachments/assets/0223c01c-d31e-4775-989f-f757ada706f9
 - **Tareas concurrentes.** Inicia una tarea con `spawn` y [envía un mensaje](https://pacolang.org/#channels) por un canal tipado.
 - **Dimensiones en el tipo.** Paco puede [detectar matrices con dimensiones incompatibles](https://pacolang.org/#shapes) antes de ejecutar el programa.
 
-> Paco está en fase beta. El lenguaje y la biblioteca estándar aún pueden cambiar.
+> La versión 0.1.0 de Paco es una candidata a lanzamiento. Pruébala y [cuenta lo que falle](https://github.com/pacolang/paco/issues): la versión final sale cuando no quede ningún error conocido.
 
 ## Primeros pasos
 
@@ -154,14 +155,14 @@ Añade `compiler/target/release` al `PATH` y mantén `paco` y `paco-compile` jun
 
 ### Editores y agentes de IA
 
-Un editor o agente puede usar el [código de diagnóstico](docs/diagnostics/README.md) y la ubicación en el archivo para encontrar un problema aunque cambie el texto del mensaje. En `v0.1.0-beta.1`, usa `paco check main.paco --format json`. En `main`, usa `paco check main.paco --json` para obtener [JSON Lines](AGENTS.md#diagnostic-contract).
+Un editor o agente puede usar el [código de diagnóstico](docs/diagnostics/README.md) y la ubicación en el archivo para encontrar un problema aunque cambie el texto del mensaje. Usa `paco check main.paco --json` para obtener [JSON Lines](AGENTS.md#diagnostic-contract).
 
-[Consulta la guía rápida de Paco para agentes de programación](AGENTS.md)
+`paco guide` muestra [cómo escribir Paco](docs/guide/overview.md) en la versión instalada, y `paco new` crea un `AGENTS.md` que lleva a tu agente de programación hasta él.
 
 ## Explora Paco
 
 - [Ejecuta un servidor HTTP](tests/conformance/programs/http_server/input.paco) que inicia una tarea por conexión.
-- [Sigue una multiplicación de matrices](tests/conformance/numerics/tensor_matmul/input.paco) con un tamaño de lote dinámico y dimensiones de entrada y salida fijas.
+- [Sigue una multiplicación de matrices](https://github.com/pacolang/tensor/blob/main/src/tensor_matmul_test.paco) con un tamaño de lote dinámico y dimensiones de entrada y salida fijas.
 - [Calcula una constante durante la compilación](tests/conformance/comptime/constant_every_command/input.paco) con la misma función que puedes llamar en tiempo de ejecución.
 
 [Explora los ejemplos en la web](https://pacolang.org/#examples) · [Sigue el cálculo en tiempo de compilación](https://pacolang.org/#comptime)
@@ -169,6 +170,8 @@ Un editor o agente puede usar el [código de diagnóstico](docs/diagnostics/READ
 | Área | Bibliotecas |
 | --- | --- |
 | Formatos de datos | [JSON](https://github.com/pacolang/json) · [TOML](https://github.com/pacolang/toml) |
+| Web | [HTTP](https://github.com/pacolang/http) |
+| Línea de comandos | [CLI](https://github.com/pacolang/cli) |
 | Computación numérica | [Tensor](https://github.com/pacolang/tensor) · [Math](https://github.com/pacolang/math) |
 
 La [guía del ecosistema](docs/ecosystem.md) explica cómo se versionan las bibliotecas por separado del compilador.

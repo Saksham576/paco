@@ -1,0 +1,11 @@
+fn channel(n: i64) -> (i64, i64) {
+    (n, n + 1)
+}
+
+fn main() {
+    let (a, b) = channel(1);
+    print(a);
+    print(b);
+    let (_, c) = channel(b);
+    print(c);
+}

@@ -126,3 +126,26 @@ fn iterator_adaptors_allocate_nothing() {
 fn collect_allocates_only_its_buffer() {
     assert_allocations_per_round("collect", "total = total + v.iter().collect<Vec<&string>>().len();", 7);
 }
+
+/// 1 MiB of fields, split and trimmed: every piece is a view.
+#[test]
+fn splitting_and_trimming_a_csv_allocates_nothing() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/bench/split_csv.paco");
+    let source = std::fs::read_to_string(source).unwrap();
+    on_each_backend("split-allocations", &source, |leg, allocations| {
+        let more = allocations("5").saturating_sub(allocations("1"));
+        assert!(more < 100, "{leg}: four more passes over 1 MiB of fields allocated {more} times");
+    });
+}
+
+#[test]
+fn parts_of_a_string_allocate_nothing() {
+    assert_allocations_per_round(
+        "string-views",
+        "let text = v[42].trim();
+        let half = text.get(0..1).unwrap();
+        let first = text.split(half).next().unwrap();
+        total = total + first.len() + text.lines().count() + text.as_bytes().len();",
+        0,
+    );
+}

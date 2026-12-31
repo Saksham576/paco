@@ -1,0 +1,9 @@
+fn wrong() -> i64 {
+    return 1;
+    let a: i64 = "x";
+    "tail"
+}
+
+fn main() {
+    print(wrong());
+}

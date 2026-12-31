@@ -30,12 +30,75 @@ pub struct BytesIter {
     }
 }
 
+/// The pieces of a string between the occurrences of a separator, which
+/// `split` gives.
+pub struct SplitIter {
+    text: &string,
+    sep: &string,
+    pos: i64,
+    done: bool,
+
+    pub fn next(&mut self) -> Option<&string> {
+        if self.done {
+            return Option::None;
+        }
+        let start = self.pos;
+        if self.sep.len() > 0 {
+            match find_bytes(self.text.as_bytes(), self.sep.as_bytes(), start) {
+                Some(at) => {
+                    self.pos = at + self.sep.len();
+                    return self.text.get(start..at);
+                }
+                None => {}
+            }
+        }
+        self.done = true;
+        self.text.get(start..self.text.len())
+    }
+}
+
+/// The lines of a string, which `lines` gives.
+pub struct LinesIter {
+    text: &string,
+    pos: i64,
+
+    pub fn next(&mut self) -> Option<&string> {
+        let bytes = self.text.as_bytes();
+        let start = self.pos;
+        if start == bytes.len() {
+            return Option::None;
+        }
+        let mut end = start;
+        while end < bytes.len() && bytes[end] != 10 {
+            end += 1;
+        }
+        if end == bytes.len() {
+            self.pos = end;
+            return self.text.get(start..end);
+        }
+        self.pos = end + 1;
+        if end > start && bytes[end - 1] == 13 {
+            end -= 1;
+        }
+        self.text.get(start..end)
+    }
+}
+
 pub methods string {
-    pub fn get(&self, start: i64, end: i64) -> Option<string> {
-        string_slice_utf8(&self, start, end)
+    /// The part of the string in a range of bytes, without copying it. `None`
+    /// when an end is outside the string or inside a character, or when the
+    /// range runs backwards.
+    pub fn get(&self, range: Range<i64>) -> Option<&string> {
+        string_slice_utf8(&self, range.start, range.end)
     }
 
-    pub fn as_bytes(&self) -> []u8 {
+    /// The bytes of the string, without copying them.
+    pub fn as_bytes(&self) -> &[]u8 {
+        string_as_bytes(&self)
+    }
+
+    /// A copy of the bytes, to change or to keep.
+    pub fn to_bytes(&self) -> []u8 {
         string_to_bytes(&self)
     }
 
@@ -52,70 +115,34 @@ pub methods string {
         BytesIter { source: &self, pos: 0 }
     }
 
-    /// The pieces between each occurrence of `sep`, in order:
-    /// `"a,,b".split(&",")` is `["a", "", "b"]`. An empty `sep` gives one
-    /// piece, the whole string.
-    pub fn split(&self, sep: &string) -> Vec<string> {
-        let text: []u8 = string_to_bytes(&self);
-        let pattern: []u8 = string_to_bytes(sep);
-        let mut pieces: Vec<string> = Vec::new();
-        let mut start: i64 = 0;
-        if pattern.len() > 0 {
-            loop {
-                match find_bytes(&text, &pattern, start) {
-                    Some(at) => {
-                        pieces.push(piece(&text, start, at));
-                        start = at + pattern.len();
-                    }
-                    None => break,
-                }
-            }
-        }
-        pieces.push(piece(&text, start, text.len()));
-        pieces
+    /// The pieces between each occurrence of `sep`, in order, without copying
+    /// them: `"a,,b".split(&",")` gives `"a"`, `""` and `"b"`. An empty `sep`
+    /// gives one piece, the whole string.
+    pub fn split<'a>(&'a self, sep: &'a string) -> SplitIter {
+        SplitIter { text: &self, sep: sep, pos: 0, done: false }
     }
 
-    /// The lines, each without its `\n` or `\r\n` ending. A final line
-    /// ending does not start another line, so `"a\nb\n"` has two lines and
-    /// `""` has none.
-    pub fn lines(&self) -> Vec<string> {
-        let text: []u8 = string_to_bytes(&self);
-        let mut lines: Vec<string> = Vec::new();
-        let mut start: i64 = 0;
-        for i in 0..text.len() {
-            if text[i] == 10 {
-                let end = if i > start && text[i - 1] == 13 { i - 1 } else { i };
-                lines.push(piece(&text, start, end));
-                start = i + 1;
-            }
-        }
-        if start < text.len() {
-            lines.push(piece(&text, start, text.len()));
-        }
-        lines
+    /// The lines, each without its `\n` or `\r\n` ending and without copying
+    /// them. A final line ending does not start another line, so `"a\nb\n"`
+    /// has two lines and `""` has none.
+    pub fn lines(&self) -> LinesIter {
+        LinesIter { text: &self, pos: 0 }
     }
 
     /// Without leading and trailing ASCII whitespace (space, `\t`, `\n`,
     /// `\v`, `\f`, `\r`). Other Unicode spaces, such as U+00A0, are kept.
-    pub fn trim(&self) -> string {
-        let text: []u8 = string_to_bytes(&self);
-        let end = text_end(&text);
-        if end == 0 {
-            return "";
-        }
-        piece(&text, text_start(&text), end)
+    pub fn trim(&self) -> &string {
+        self.trim_start().trim_end()
     }
 
     /// Without leading ASCII whitespace; see `trim`.
-    pub fn trim_start(&self) -> string {
-        let text: []u8 = string_to_bytes(&self);
-        piece(&text, text_start(&text), text.len())
+    pub fn trim_start(&self) -> &string {
+        piece(&self, text_start(self.as_bytes()), self.len())
     }
 
     /// Without trailing ASCII whitespace; see `trim`.
-    pub fn trim_end(&self) -> string {
-        let text: []u8 = string_to_bytes(&self);
-        piece(&text, 0, text_end(&text))
+    pub fn trim_end(&self) -> &string {
+        piece(&self, 0, text_end(self.as_bytes()))
     }
 
     pub fn contains(&self, needle: &string) -> bool {
@@ -126,47 +153,47 @@ pub methods string {
     }
 
     pub fn starts_with(&self, prefix: &string) -> bool {
-        let text: []u8 = string_to_bytes(&self);
-        let pattern: []u8 = string_to_bytes(prefix);
-        matches_at(&text, &pattern, 0)
+        let text = self.as_bytes();
+        let pattern = prefix.as_bytes();
+        matches_at(text, pattern, 0)
     }
 
     pub fn ends_with(&self, suffix: &string) -> bool {
-        let text: []u8 = string_to_bytes(&self);
-        let pattern: []u8 = string_to_bytes(suffix);
-        matches_at(&text, &pattern, text.len() - pattern.len())
+        let text = self.as_bytes();
+        let pattern = suffix.as_bytes();
+        matches_at(text, pattern, text.len() - pattern.len())
     }
 
     /// The byte offset of the first occurrence of `needle`, which is always
     /// a character boundary; an empty `needle` is found at 0.
     pub fn find(&self, needle: &string) -> Option<i64> {
-        let text: []u8 = string_to_bytes(&self);
-        let pattern: []u8 = string_to_bytes(needle);
-        find_bytes(&text, &pattern, 0)
+        let text = self.as_bytes();
+        let pattern = needle.as_bytes();
+        find_bytes(text, pattern, 0)
     }
 
     /// With `A`-`Z` turned into `a`-`z`. ASCII only: every other character,
     /// `É` included, is kept as it is.
     pub fn to_lower(&self) -> string {
-        let mut text: []u8 = string_to_bytes(&self);
+        let mut text = self.to_bytes();
         for i in 0..text.len() {
             if text[i] >= 65 && text[i] <= 90 {
                 text[i] = text[i] + 32;
             }
         }
-        piece(&text, 0, text.len())
+        text_of(&text)
     }
 
     /// With `a`-`z` turned into `A`-`Z`. ASCII only: every other character,
     /// `é` included, is kept as it is.
     pub fn to_upper(&self) -> string {
-        let mut text: []u8 = string_to_bytes(&self);
+        let mut text = self.to_bytes();
         for i in 0..text.len() {
             if text[i] >= 97 && text[i] <= 122 {
                 text[i] = text[i] - 32;
             }
         }
-        piece(&text, 0, text.len())
+        text_of(&text)
     }
 
     /// The decimal integer the whole string spells, with an optional `+` or
@@ -186,10 +213,10 @@ pub methods string {
     /// from `a` in either case: `"-ff".parse_int_radix(16)` is `Some(-255)`.
     /// A prefix such as `0x` is not a digit. Panics unless `2 <= radix <= 36`.
     pub fn parse_int_radix(&self, radix: i64) -> Option<i64> {
-        let text: []u8 = string_to_bytes(&self);
+        let text = self.as_bytes();
         let negative = text.len() > 0 && text[0] == 45;
         let signed = negative || text.len() > 0 && text[0] == 43;
-        let magnitude = match parse_digits(&text, if signed { 1 } else { 0 }, radix) {
+        let magnitude = match parse_digits(text, if signed { 1 } else { 0 }, radix) {
             Some(magnitude) => magnitude,
             None => return Option::None,
         };
@@ -206,9 +233,9 @@ pub methods string {
     /// `parse_int_radix`: `"FF".parse_uint_radix(16)` is `Some(255)`. Panics
     /// unless `2 <= radix <= 36`.
     pub fn parse_uint_radix(&self, radix: i64) -> Option<u64> {
-        let text: []u8 = string_to_bytes(&self);
+        let text = self.as_bytes();
         let signed = text.len() > 0 && text[0] == 43;
-        parse_digits(&text, if signed { 1 } else { 0 }, radix)
+        parse_digits(text, if signed { 1 } else { 0 }, radix)
     }
 
     /// The `f64` nearest the decimal number the whole string spells, such as
@@ -260,11 +287,19 @@ fn digit_value(b: u8) -> i64 {
     }
 }
 
-/// `bytes[start..end]` as a string; both ends must be character boundaries.
-fn piece(bytes: &[]u8, start: i64, end: i64) -> string {
-    match string_from_bytes(bytes, start, end) {
-        Some(text) => text,
+/// `text[start..end]`; both ends must be character boundaries.
+fn piece(text: &string, start: i64, end: i64) -> &string {
+    match text.get(start..end) {
+        Some(part) => part,
         None => panic("a string piece does not start and end on character boundaries"),
+    }
+}
+
+/// `bytes`, which must be valid UTF-8, as a string.
+fn text_of(bytes: &[]u8) -> string {
+    match string_from_bytes(bytes, 0, bytes.len()) {
+        Some(text) => text,
+        None => panic("these bytes are not UTF-8"),
     }
 }
 

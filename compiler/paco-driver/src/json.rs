@@ -66,6 +66,10 @@ pub(crate) fn diagnostics(reporter: &Reporter, sources: &SourceMap) {
 /// Runs a command given `--json`: everything it says, and its exit status.
 /// What it would have printed to stdout for a person is dropped.
 pub fn run_json(cli: Cli) -> (DriverOutput, i32) {
+    crate::deep_stack::with_deep_stack(|| run_reporting(cli))
+}
+
+fn run_reporting(cli: Cli) -> (DriverOutput, i32) {
     let counts_diagnostics = matches!(cli.command, Commands::Build { .. } | Commands::Check { .. });
     REPORT.set(Some(Report::default()));
     let outcome = catch_unwind(AssertUnwindSafe(|| run_command(cli)));

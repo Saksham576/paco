@@ -1,0 +1,5 @@
+module text;
+
+pub struct Kept<T> { pub value: T }
+
+pub fn keep<T>(value: T) -> Kept<T> { Kept { value: value } }

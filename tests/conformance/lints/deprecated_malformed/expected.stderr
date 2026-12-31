@@ -1,0 +1,9 @@
+error[PACO-E0385] input.paco:1:1: `#[deprecated]` needs a text or the name that replaces the item
+  note: write `#[deprecated("why")]` or `#[deprecated(replace = "new_name")]`
+error[PACO-E0385] input.paco:4:14: `#[deprecated]` needs a text or the name that replaces the item
+  note: write `#[deprecated("why")]` or `#[deprecated(replace = "new_name")]`
+error[PACO-E0385] input.paco:7:1: `#[deprecated]` needs a text or the name that replaces the item
+  note: write `#[deprecated("why")]` or `#[deprecated(replace = "new_name")]`
+error[PACO-E0385] input.paco:11:5: `#[deprecated]` goes on a function, a method, a constant, a type or a trait
+  note: write `#[deprecated("why")]` or `#[deprecated(replace = "new_name")]`
+

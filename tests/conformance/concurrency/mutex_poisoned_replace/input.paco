@@ -1,0 +1,17 @@
+module main;
+
+fn bad(m: Arc<RwLock<string>>) {
+    m.update(|v| {
+        *v = "half" + "way";
+        panic("boom");
+    });
+}
+
+fn main() {
+    let m = Arc::new(RwLock::new("a" + "b"));
+    let _ = (spawn bad(m.clone())).join();
+    m.set("set " + "works");
+    print(m.replace("c" + "d"));
+    let _ = (spawn bad(m.clone())).join();
+    print(m.replace("e" + "f"));
+}

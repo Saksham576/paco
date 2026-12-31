@@ -1,0 +1,12 @@
+error[PACO-E0401] input.paco:2:5: non-exhaustive match: missing `128`
+error[PACO-E0401] input.paco:9:5: non-exhaustive match: missing `255`
+error[PACO-E0402] input.paco:18:9: unreachable match arm: `100..=200` is already covered
+error[PACO-E0402] input.paco:26:9: unreachable match arm: `_` is already covered
+error[PACO-E0401] input.paco:31:5: non-exhaustive match: missing `-128`
+error[PACO-E0401] input.paco:37:5: non-exhaustive match: missing `(100..=255, false)`
+error[PACO-E0401] input.paco:44:5: non-exhaustive match: missing `_`
+error[PACO-E0401] input.paco:51:5: non-exhaustive match: missing `0..=127`
+error[PACO-E0401] input.paco:58:5: non-exhaustive match: missing `'b'`
+error[PACO-E0403] input.paco:66:9: the pattern of `let` must match every value, and this one misses `10..=255`
+  note: use `if let` to run code only when it matches, or `match` to handle the other cases
+

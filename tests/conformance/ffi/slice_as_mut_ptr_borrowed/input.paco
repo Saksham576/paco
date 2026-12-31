@@ -1,0 +1,26 @@
+module main;
+
+fn reborrow_conflict(s: &mut []u8) {
+    let elem = &s[0];
+    let _p = s.as_mut_ptr();
+    print(*elem);
+}
+
+fn main() {
+    let mut a: []u8 = slice_of_zeros<u8>(2);
+    let r1 = &a;
+    let _p1 = a.as_mut_ptr();
+    print(r1.len());
+
+    let mut b: []u8 = slice_of_zeros<u8>(2);
+    let r2 = &mut b;
+    let _p2 = b.as_mut_ptr();
+    r2[0] = 1 as u8;
+
+    let mut c: []u8 = slice_of_zeros<u8>(2);
+    let r3 = &mut c;
+    let _p3 = c.as_ptr();
+    r3[0] = 2 as u8;
+
+    reborrow_conflict(&mut a);
+}

@@ -1,0 +1,26 @@
+use stdlib::time;
+
+fn run() {
+    scope(|s| {
+        let first = s.spawn(|| panic("first"));
+        s.spawn(|| {
+            time::sleep(time::Duration::millis(20 as u64));
+            panic("second")
+        });
+        match first.join() {
+            Ok(_) => print("finished"),
+            Err(p) => {
+                print(p.message());
+                print(p.is_cancelled())
+            }
+        }
+    });
+    print("not reached")
+}
+
+fn main() {
+    match (spawn run()).join() {
+        Ok(_) => print("finished"),
+        Err(p) => print(p.message()),
+    }
+}

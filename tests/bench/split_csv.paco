@@ -1,0 +1,26 @@
+//! Splits 1 MiB of CSV into fields and trims each, `rounds` times: no field is
+//! copied, so nothing is allocated after the text is built.
+//! Usage: split_csv [rounds]
+
+use stdlib::env;
+use stdlib::string;
+
+fn main() {
+    let args = env::args();
+    let rounds = args[args.len() - 1].parse_int().unwrap_or(1);
+    let mut rows: Vec<string> = Vec::new();
+    while rows.len() * 32 < 1048576 { rows.push("alpha , 12345,  beta gamma ,-9.5"); }
+    let text = rows.join(&"\n");
+    let mut bytes: i64 = 0;
+    let mut fields: i64 = 0;
+    for _ in 0..rounds {
+        for line in text.lines() {
+            for field in line.split(&",") {
+                bytes += field.trim().len();
+                fields += 1;
+            }
+        }
+    }
+    print(fields);
+    print(bytes);
+}

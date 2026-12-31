@@ -1,4 +1,4 @@
-use object::{Object, ObjectSection, SectionKind};
+use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol, SectionKind};
 
 use crate::scratch::write_temp_paco;
 
@@ -66,6 +66,104 @@ fn a_line_added_above_a_function_changes_no_code() {
             let (moved, panic) = build();
             assert!(panic.contains(".paco:4:5: division by zero"), "{flags:?}: {panic}");
             assert!(code == moved, "{flags:?}: the code changed");
+        }
+    }
+}
+
+const PANICS_IN_COUNTDOWN: &str = "fn countdown(n: i64) -> i64 {\n    if n == 0 {\n        panic(\"liftoff\")\n    }\n    countdown(n - 1) + n\n}\n\n\
+     fn main() {\n    print(countdown(3));\n}\n";
+
+fn has_debug_info(binary: &object::File) -> bool {
+    binary.section_by_name(".debug_info").is_some()
+}
+
+fn names_countdown(binary: &object::File) -> bool {
+    binary.symbols().any(|symbol| symbol.name().is_ok_and(|name| name.contains("countdown")))
+}
+
+/// What the program built from `input` writes to stderr when it panics.
+fn panic_text(input: &std::path::Path) -> String {
+    let run = std::process::Command::new(input.with_extension(std::env::consts::EXE_EXTENSION)).output();
+    let run = run.expect("the program should start");
+    assert_eq!(run.status.code(), Some(101));
+    String::from_utf8_lossy(&run.stderr).into_owned()
+}
+
+/// A release binary has no names unless `--symbols` keeps the symbol table,
+/// and its panics read the same either way (#437).
+#[test]
+fn a_release_binary_keeps_names_only_with_symbols() {
+    for &backend in crate::backends() {
+        let input = write_temp_paco("symbols", PANICS_IN_COUNTDOWN);
+        let release = ["--release", "--backend", backend];
+        // PE keeps the names in a separate file and Mach-O a table of the exported ones.
+        let (elf, countdown) = inspect(&input, &release, |binary| {
+            assert!(!has_debug_info(binary), "{backend}");
+            (binary.format() == BinaryFormat::Elf, names_countdown(binary))
+        });
+        assert!(!(elf && countdown), "{backend}: a release build should drop the symbol table");
+        let panic = panic_text(&input);
+        assert!(panic.ends_with(".paco:3:9: liftoff\n"), "{backend}: {panic}");
+
+        inspect(&input, &["--release", "--backend", backend, "--symbols"], |binary| {
+            assert!(!has_debug_info(binary), "{backend}");
+            assert!(names_countdown(binary) || binary.format() == BinaryFormat::Pe, "{backend}");
+        });
+        assert_eq!(panic_text(&input), panic, "{backend}");
+    }
+}
+
+#[test]
+fn a_debug_build_still_prints_a_trace() {
+    let input = write_temp_paco("debug-trace", PANICS_IN_COUNTDOWN);
+    inspect(&input, &[], |_| ());
+    let panic = panic_text(&input);
+    assert!(panic.contains("   at countdown ("), "{panic}");
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg_attr(not(feature = "llvm"), ignore = "needs the LLVM backend (the `llvm` feature)")]
+fn a_one_line_release_program_is_at_most_a_megabyte() {
+    let input = write_temp_paco("one-line", "fn main() {\n    print(\"hello\")\n}\n");
+    inspect(&input, &["--release"], |_| ());
+    let size = std::fs::metadata(input.with_extension("")).expect("the build left a binary").len();
+    assert!(size <= 1_000_000, "{size} bytes");
+}
+
+#[test]
+fn symbols_without_release_is_a_usage_error() {
+    let input = write_temp_paco("symbols-debug", "fn main() {}\n");
+    let build = std::process::Command::new(env!("CARGO_BIN_EXE_paco"))
+        .args(["build", "--symbols"])
+        .arg(&input)
+        .output()
+        .expect("paco binary should run");
+    assert_eq!(build.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&build.stderr).contains("--release"));
+}
+
+/// The TLS library is about a megabyte or more, by architecture: only a program that calls
+/// `start_tls` has it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_uses_no_tls_links_no_cryptography() {
+    let source = |tls: &str| {
+        format!(
+            "use stdlib::net;\n\nfn main() {{\n    let stream = net::connect(&\"127.0.0.1\", 1).unwrap();\n    \
+             {tls}stream.write_string(&\"hello\").unwrap();\n}}\n"
+        )
+    };
+    let plain = write_temp_paco("no-tls", &source(""));
+    let encrypted = write_temp_paco("tls", &source("stream.start_tls(&\"localhost\").unwrap();\n    "));
+    for &backend in crate::backends() {
+        for flags in [&["--backend", backend][..], &["--release", "--backend", backend]] {
+            let size = |binary: &object::File| -> u64 {
+                let loaded = |kind| matches!(kind, SectionKind::Text | SectionKind::ReadOnlyData);
+                binary.sections().filter(|section| loaded(section.kind())).map(|section| section.size()).sum()
+            };
+            let [plain, encrypted] = [&plain, &encrypted].map(|input| inspect(input, flags, size));
+            assert!(plain + 500_000 < encrypted, "{flags:?}: {plain} bytes without TLS, {encrypted} with it");
         }
     }
 }

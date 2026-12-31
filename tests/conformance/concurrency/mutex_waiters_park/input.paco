@@ -1,0 +1,28 @@
+module main;
+
+fn add(m: Arc<Mutex<i64>>, entered: Arc<Sender<bool>>) {
+    let _ = entered.send(true);
+    m.update(|v| *v += 1);
+}
+
+/// Far more tasks than workers wait for a lock that `main` gives back only
+/// after another task ran.
+fn main() {
+    let m = Arc::new(Mutex::new(0));
+    let (entered, waiting) = channel<bool>(capacity: 1);
+    let entered = Arc::new(entered);
+    let mut tasks = Vec::new();
+    m.update(|v| {
+        for _ in 0..200 {
+            tasks.push(spawn add(m.clone(), entered.clone()));
+        }
+        for _ in 0..200 {
+            let _ = waiting.recv();
+        }
+        *v = 1000;
+    });
+    for h in tasks {
+        let _ = h.join();
+    }
+    print(m.read(|v| *v));
+}

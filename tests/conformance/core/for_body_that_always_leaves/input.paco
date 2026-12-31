@@ -1,0 +1,44 @@
+fn first() -> i64 {
+    for i in 5..8 {
+        return i;
+    }
+    9
+}
+
+fn first_of(v: &Vec<i64>) -> i64 {
+    for x in v {
+        return *x;
+    }
+    0
+}
+
+fn stops() {
+    for i in 0..3 {
+        print(i);
+        return;
+    }
+}
+
+fn fails_if_any(count: i64) {
+    for i in 0..count {
+        panic("x");
+    }
+}
+
+fn main() {
+    print(first());
+    let mut v = Vec::new();
+    print(first_of(&v));
+    v.push(7);
+    print(first_of(&v));
+    stops();
+    for i in 0..3 {
+        break;
+    }
+    for i in 0..3 {
+        print(i);
+        break;
+        print("never");
+    }
+    fails_if_any(0);
+}

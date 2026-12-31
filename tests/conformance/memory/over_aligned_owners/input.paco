@@ -1,0 +1,61 @@
+module main;
+
+#[repr(align(64))]
+#[derive(Clone)]
+struct Entry {
+    name: string,
+
+    fn show(&self) {
+        print(self.name.clone());
+    }
+}
+
+#[repr(packed)]
+struct Record { kind: u8, name: string, entries: Vec<Entry> }
+
+fn entry(name: string) -> Entry {
+    Entry { name: name + "!" }
+}
+
+fn main() {
+    let boxed = Box::new(entry("box"));
+    let boxes = boxed.clone();
+    boxes.show();
+
+    let mut entries = Vec::new();
+    for i in 0..6 {
+        entries.push(entry(i.display()));
+    }
+    let copies = entries.clone();
+    copies[5].show();
+    let slice: []Entry = entries.into_iter().collect();
+    slice[0].show();
+
+    let shared = Rc::new(entry("rc"));
+    let other = shared.clone();
+    other.show();
+    let counted = Arc::new(entry("arc"));
+    counted.show();
+
+    let captured = entry("closure");
+    let show = move || captured.show();
+    show();
+
+    let sent = entry("task");
+    let handle = spawn {
+        sent.show();
+        entry("result")
+    };
+    match handle.join() {
+        Ok(back) => back.show(),
+        Err(_) => print("panicked"),
+    }
+
+    let mut record = Record { kind: 1, name: "a" + "b", entries: copies };
+    record.name = "c" + "d";
+    record.kind = 2;
+    let Record { name, .. } = record;
+    print(name);
+    let unread = Record { kind: 3, name: "e" + "f", entries: Vec::new() };
+    print(unread.kind);
+}

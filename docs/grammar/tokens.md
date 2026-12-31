@@ -16,11 +16,14 @@ yield
 ```
 
 `self` is a keyword, not an identifier: it appears only as a method receiver
-(`self`, `&self`, `&mut self`) and as the receiver expression inside a method body.
+(`self`, `&self`, `&mut self`, `&'a self`, `&'a mut self`) and as the receiver expression inside a method body.
 
 `iter` is a keyword only where it starts a generator (`iter fn`). After `fn` and
 after `.` it is a function, method or field name (`grammar.ebnf`'s `Name`), so a
 type can have an `iter` method, like the `Bencher` in `b.iter(|| work())`.
+
+`union` is a word only where an item may start (`union Name {`); elsewhere it is an
+ordinary name, as in `a.union(&b)`.
 
 ## Primitive types (reserved identifiers)
 
@@ -57,7 +60,7 @@ either direction. Widening is as explicit as narrowing (`x as f32`). See §9 of
 | Integer (decimal) | `42`, `1_000`, `1_000_000` |
 | Integer (hex) | `0xFF`, `0xDEAD_BEEF` |
 | Integer (binary) | `0b1010`, `0b1111_0000` |
-| Float | `3.14`, `1.0e9`, `2.5e-3` |
+| Float | `3.14`, `1.0e9`, `2.5e-3`, `1e6` (an exponent makes a float) |
 | String | `"UTF-8 text"`, `"a\tb"` |
 | Char | `'a'`, `'\n'`, `'\u{e9}'` |
 | Bool | `true`, `false` |
@@ -151,7 +154,7 @@ nested generic argument list such as `Vec<Vec<i64>>` closes one `>` at a time.
 #[should_panic]
 #[derive(Display, Clone, Eq)]
 #[allow(unhandled_result)]
-#[repr(C)]
+#[repr(C, align(64))]
 ```
 
 `@` is **not** an attribute sigil. It means pattern binding and nothing else

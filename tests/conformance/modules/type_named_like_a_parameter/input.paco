@@ -1,0 +1,22 @@
+use stdlib::string;
+use text;
+
+#[derive(Copy)]
+struct T { n: i64 }
+
+fn main() {
+    let kept = text::keep("a" + "b");
+    print(kept.value);
+    let copied = text::keep(T { n: 1 });
+    print(copied.value.n + copied.value.n);
+    let mut words: Vec<string> = Vec::new();
+    words.push("x" + "y");
+    words.push("z" + "w");
+    for word in words.iter() {
+        print(word);
+    }
+    let joined = words.iter().map(|word| *word + "!").collect<Vec<string>>();
+    print(joined[1]);
+    let longest = words.iter().filter(|word| word.len() == 2).next();
+    print(longest.unwrap_or(&""));
+}

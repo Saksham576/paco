@@ -1,0 +1,61 @@
+module main;
+
+// A generator that lends from itself is no `Iter`, and has a type of its own.
+
+use stdlib::string;
+
+iter fn own() -> &i64 {
+    let x = 1;
+    yield &x;
+}
+
+iter fn drain_view(v: &mut Vec<string>) -> &string {
+    while v.len() > 0 {
+        yield &v[0];
+        let _ = v.remove(0);
+    }
+}
+
+iter fn items(v: &Vec<i64>) -> &i64 {
+    for x in v {
+        yield x;
+    }
+}
+
+iter fn peek<T>(x: T) -> &T {
+    yield &x;
+}
+
+iter fn each<T>(v: Vec<T>) -> T {
+    for x in v {
+        yield x;
+    }
+}
+
+fn consume(g: Generator<&i64>) {
+    for x in g {
+        print(*x);
+    }
+}
+
+fn main() {
+    let mut v: Vec<i64> = Vec::new();
+    v.push(1);
+    v.push(2);
+    let mut borrowed: Vec<&i64> = Vec::new();
+    borrowed.push(&v[0]);
+    borrowed.push(&v[1]);
+    let refs = each(borrowed).collect<Vec<&i64>>();
+    print(refs.len());
+    print(items(&v).collect<Vec<&i64>>().len());
+    consume(items(&v));
+
+    let all = own().collect<Vec<&i64>>();
+    let mut names: Vec<string> = Vec::new();
+    names.push("a" + "b");
+    let views = drain_view(&mut names).collect<Vec<&string>>();
+    let peeked = peek(1).collect<Vec<&i64>>();
+    consume(own());
+    let either = if refs.len() > 1 { items(&v) } else { own() };
+    let copy = items(&v).clone();
+}

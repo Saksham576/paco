@@ -1,0 +1,7 @@
+module main;
+
+#[repr(C)]
+#[derive(Clone)]
+union Many { a: i32 }
+
+fn main() {}

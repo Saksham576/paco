@@ -52,6 +52,16 @@ unsafe extern "C" {
     fn raw_realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     #[link_name = "mi_free"]
     fn raw_free(ptr: *mut c_void);
+    fn mi_zalloc_aligned_at(size: usize, align: usize, offset: usize) -> *mut c_void;
+}
+
+/// A zeroed block of `size` bytes whose byte `offset` is at a multiple of
+/// `align`, or null.
+#[cfg(not(feature = "system-alloc"))]
+fn raw_calloc_aligned(size: usize, align: usize, offset: usize) -> *mut c_void {
+    // SAFETY: `mi_zalloc_aligned_at` takes any arguments and returns null or
+    // a fresh, zeroed block that `mi_free` releases.
+    unsafe { mi_zalloc_aligned_at(size, align, offset) }
 }
 
 #[cfg(feature = "system-alloc")]
@@ -63,7 +73,46 @@ unsafe extern "C" {
     #[link_name = "realloc"]
     fn raw_realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     #[link_name = "free"]
-    fn raw_free(ptr: *mut c_void);
+    fn libc_free(ptr: *mut c_void);
+}
+
+/// The start of the `calloc` block behind each live address that
+/// `raw_calloc_aligned` returned. The start is kept inverted, so that a leak
+/// checker doesn't take this table for a reference to the block.
+#[cfg(feature = "system-alloc")]
+static ALIGNED_BLOCKS: std::sync::Mutex<std::collections::BTreeMap<usize, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// A zeroed block of `size` bytes whose byte `offset` is at a multiple of
+/// `align`, or null.
+#[cfg(feature = "system-alloc")]
+fn raw_calloc_aligned(size: usize, align: usize, offset: usize) -> *mut c_void {
+    let Some(padded) = size.checked_add(align) else { return std::ptr::null_mut() };
+    // SAFETY: `calloc` takes any sizes and returns null or a fresh block.
+    let start = unsafe { raw_calloc(1, padded) };
+    if start.is_null() {
+        return start;
+    }
+    let padding = (start as usize + offset).wrapping_neg() & (align - 1);
+    // SAFETY: `padding < align`, so the address is inside the `size + align`
+    // bytes just allocated.
+    let block = unsafe { start.byte_add(padding) };
+    ALIGNED_BLOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(block as usize, !(start as usize));
+    block
+}
+
+/// # Safety
+/// `ptr` must be null or a live block from this module's allocator.
+#[cfg(feature = "system-alloc")]
+unsafe fn raw_free(ptr: *mut c_void) {
+    let start = ALIGNED_BLOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&(ptr as usize))
+        .map_or(ptr, |inverted| !inverted as *mut c_void);
+    // SAFETY: `start` is `ptr` itself, or the `calloc` block it lies in,
+    // which nothing else frees.
+    unsafe { libc_free(start) }
 }
 
 /// A fresh block of `size` bytes, never null: the process aborts when the
@@ -82,6 +131,15 @@ pub extern "C" fn paco_calloc(count: usize, size: usize) -> *mut c_void {
     // SAFETY: `calloc` takes any sizes and returns null or a fresh, zeroed
     // block (null when `count * size` overflows).
     or_abort(unsafe { raw_calloc(count, size) }, count.saturating_mul(size))
+}
+
+/// A fresh, zeroed block of `count * size` bytes whose byte `offset` is at a
+/// multiple of `align`, a power of two; `paco_free` releases it. Aborts as
+/// `paco_calloc` does.
+#[unsafe(no_mangle)]
+pub extern "C" fn paco_calloc_aligned(count: usize, size: usize, align: usize, offset: usize) -> *mut c_void {
+    let block = count.checked_mul(size).map_or(std::ptr::null_mut(), |bytes| raw_calloc_aligned(bytes, align, offset));
+    or_abort(block, count.saturating_mul(size))
 }
 
 /// `ptr`'s block resized to `size` bytes, never null: the process aborts
@@ -386,16 +444,28 @@ pub unsafe extern "C" fn paco_string_parse_float(s: *const PacoStr, out: *mut f6
     1
 }
 
+/// Writes the view of the bytes `start..end` of `s`, which points into `s`.
+///
 /// # Safety
 /// `s` must point to a valid `PacoStr` and `out` to writable memory.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn paco_string_slice_utf8(s: *const PacoStr, start: i64, end: i64, out: *mut PacoStr) -> i32 {
     // SAFETY: the caller guarantees `s` points to a valid `PacoStr`.
     let Some(slice) = text::slice_utf8(unsafe { (*s).bytes() }, start, end) else { return 0 };
-    // SAFETY: the caller guarantees `out` points to writable `PacoStr`
-    // storage, which nothing else refers to during this call.
-    write_str(unsafe { &mut *out }, slice);
+    // SAFETY: the caller guarantees `out` is writable.
+    unsafe { *out = PacoStr { ptr: slice.as_ptr(), len: slice.len() as i64 } };
     1
+}
+
+/// Writes the view of the bytes of `s`, which are its own.
+///
+/// # Safety
+/// `s` must point to a valid `PacoStr` and `out` to writable memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn paco_string_as_bytes(s: *const PacoStr, out: *mut PacoStr) {
+    // SAFETY: the caller guarantees `s` points to a valid `PacoStr` and `out`
+    // is writable.
+    unsafe { *out = PacoStr { ptr: (*s).ptr, len: (*s).len } };
 }
 
 /// Copies the string's bytes into a new `[]byte`.
@@ -642,7 +712,8 @@ unsafe fn program_args(_argc: i32, _argv: *const *const u8) -> Vec<Vec<u8>> {
 }
 
 /// The process entry the linker routes `main` to: starts the runtime, runs
-/// the compiled program and turns its result into the exit code.
+/// the compiled program, waits for the tasks it left running and turns its
+/// result into the exit code.
 ///
 /// # Safety
 /// `argv` must hold `argc` NUL-terminated strings, as the C runtime passes.
@@ -656,8 +727,14 @@ pub unsafe extern "C" fn paco_rt_main(argc: i32, argv: *const *const u8, _envp: 
     // its compiled entry point, taking nothing and returning `i64` (a test
     // build on Windows routes it to `paco_rt_no_program`, the same shape).
     let result = unsafe { __paco_entry() };
+    let panicked = paco_runtime::take_unwinding().is_some();
+    let tasks = crate::runtime().root_scope();
+    if panicked {
+        tasks.cancel();
+    }
+    tasks.wait();
     flush_stdout();
-    if paco_runtime::take_unwinding().is_some() {
+    if panicked {
         std::process::exit(101);
     }
     // SAFETY: the same program defines `__paco_entry_returns_value` as an

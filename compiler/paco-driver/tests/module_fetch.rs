@@ -57,6 +57,24 @@ fn get_with_a_malformed_manifest_is_a_named_error_not_a_panic() {
 }
 
 #[test]
+fn get_with_a_malformed_lockfile_fails_and_leaves_it_untouched() {
+    let dir = scratch::dir("malformed_lock");
+    let manifest_path = dir.join("paco.mod");
+    let lock_path = dir.join("paco.lock");
+    fs::write(&manifest_path, "module = \"example.com/myproject\"\n").unwrap();
+    let broken_lock = "[[package]\npath = \"example.com/team/json\"\n";
+    fs::write(&lock_path, broken_lock).unwrap();
+
+    let cli = Cli::try_parse_from(["paco", "get", manifest_path.to_str().unwrap()]).unwrap();
+    let error = run(cli).unwrap_err();
+
+    assert!(error.contains("paco.lock"), "{error}");
+    assert!(error.contains("TOML"), "{error}");
+    assert!(lock_path.is_file(), "a failed `paco get` must leave paco.lock in place");
+    assert_eq!(fs::read(&lock_path).unwrap(), broken_lock.as_bytes());
+}
+
+#[test]
 fn get_with_no_dependencies_writes_an_empty_lock_file() {
     let dir = scratch::dir("empty_deps");
     let manifest_path = dir.join("paco.mod");
@@ -125,7 +143,7 @@ fn mod_tidy_knows_the_projects_own_modules() {
     let cli = Cli::try_parse_from(["paco", "mod", "tidy", manifest_path.to_str().unwrap()]).unwrap();
     let output = run(cli).unwrap_or_else(|error| panic!("`paco mod tidy` failed: {error}"));
 
-    assert_eq!(output.stdout, "undeclared dependency: `use example.com.helloer` has no matching paco.mod entry\n");
+    assert_eq!(output.stdout, "undeclared dependency: `use example.com/helloer` has no matching paco.mod entry\n");
 }
 
 #[test]
@@ -678,163 +696,49 @@ fn a_program_with_no_paco_mod_and_no_domain_shaped_use_paths_is_entirely_unaffec
     assert!(!dir.join("paco.lock").exists(), "an unaffected program must never write a lock file");
 }
 
-// --- `extract-domain-libraries` task 4.1: the `stdlib::numerics`/`stdlib::math`/
-// `stdlib::blas` alias table, its deprecation warning and its missing-
-// dependency error ---
-//
-// A `{ path = ... }` dependency (`git-module-fetch` task 8.4) needs no
-// cache or lock file at all, so these use it as the throwaway stand-in for
-// each module's own library (`github.com/pacolang/tensor`,
-// `.../math`, `.../blas`) instead of a git fixture -- simpler, and still
-// the real `Domain`-kind resolution path `resolve_domain_use_path`
-// exercises for a `path` dependency in `domain_resolution_tests`.
+// `stdlib::numerics`, `stdlib::math` and `stdlib::blas` are libraries now: the
+// old import is an error that names the new one.
 
-/// A minimal `Tensor` (rank via a repeated `const D: int...` dimension
-/// list, `zeros`/`len`/`checked_add`) standing in for
-/// `github.com/pacolang/tensor`'s real `src/tensor.paco` -- enough to
-/// build and run `numerics::Tensor<f32, 2, 2>::zeros()` and
-/// `a.checked_add(&b)`.
-const FAKE_TENSOR_MODULE: &str = r#"
-pub struct ShapeError {
-    pub axis: i64,
-    pub expected: i64,
-    pub found: i64,
-}
-
-pub fn element_count(shape: &[]i64) -> i64 {
-    let mut count = 1;
-    for i in 0..shape.len() {
-        count = count * shape[i]
+fn run_old_import(name: &str, old_module: &str, manifest: Option<&str>) -> String {
+    let program_dir = scratch::dir(name);
+    if let Some(manifest) = manifest {
+        fs::write(program_dir.join("paco.mod"), manifest).expect("paco.mod should be writable");
     }
-    count
-}
+    fs::write(program_dir.join("main.paco"), format!("use stdlib::{old_module};\n\nfn main() {{}}\n"))
+        .expect("main.paco should be writable");
 
-pub struct Tensor<T: Numeric, const D: int...> {
-    data: []T,
+    let output = paco().arg("run").arg(program_dir.join("main.paco")).output().expect("paco should run");
 
-    pub fn zeros() -> Self {
-        let dims = D;
-        Tensor { data: slice_of_zeros<T>(element_count(&dims)) }
-    }
-
-    pub fn len(&self) -> i64 {
-        self.data.len()
-    }
-}
-
-methods<T: Numeric + Add, const D: int...> Tensor<T, D...> {
-    pub fn checked_add(&self, other: &Self) -> Result<Self, ShapeError> {
-        let mut out = slice_of_zeros<T>(self.data.len());
-        for i in 0..self.data.len() {
-            out[i] = self.data[i] + other.data[i]
-        }
-        Result::Ok(Tensor { data: out })
-    }
-}
-"#;
-
-fn write_fake_library_path_dependency(
-    program_dir: &std::path::Path,
-    dependency_key: &str,
-    module_source: &str,
-    module_file_name: &str,
-) {
-    fs::create_dir_all(program_dir.join("library_lib/src")).expect("library src dir should be creatable");
-    fs::write(program_dir.join("library_lib/src").join(module_file_name), module_source)
-        .expect("dependency source should be writable");
-    fs::write(
-        program_dir.join("paco.mod"),
-        format!("module = \"example.com/myprogram\"\n\n[dependencies]\n\"{dependency_key}\" = {{ path = \"library_lib\" }}\n"),
-    )
-    .expect("paco.mod should be writable");
+    assert!(!output.status.success(), "`use stdlib::{old_module}` must not build");
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]
-fn old_numerics_import_with_the_dependency_declared_builds_runs_and_warns() {
-    let program_dir = scratch::dir("moved_declared");
-    write_fake_library_path_dependency(&program_dir, "github.com/pacolang/tensor", FAKE_TENSOR_MODULE, "tensor.paco");
-    fs::write(
-        program_dir.join("main.paco"),
-        "use stdlib::numerics;\n\nfn main() {\n    let a = numerics::Tensor<f32, 2, 2>::zeros();\n    let b = numerics::Tensor<f32, 2, 2>::zeros();\n    match a.checked_add(&b) {\n        Result::Ok(c) => print(c.len()),\n        Result::Err(e) => print(e.axis),\n    }\n}\n",
-    )
-    .unwrap();
+fn an_old_import_names_the_library_it_moved_to() {
+    for (old_module, library) in [("numerics", "tensor"), ("math", "math"), ("blas", "blas")] {
+        let manifest = format!(
+            "module = \"example.com/myprogram\"\n\n[dependencies]\n\"github.com/pacolang/{library}\" = \"v0.1.0-rc.1\"\n"
+        );
+        let stderr = run_old_import(&format!("moved_declared_{old_module}"), old_module, Some(&manifest));
+        assert!(stderr.contains("PACO-E0901"), "{stderr}");
+        assert!(stderr.contains(&format!("use github.com/pacolang/{library};")), "{stderr}");
+        assert!(stderr.contains(&format!("`{library}::` qualifier")), "{stderr}");
+        assert!(stderr.contains("run `paco fix` to rewrite it"), "{stderr}");
+    }
+}
 
-    let output = paco().arg("run").arg(program_dir.join("main.paco")).output().unwrap();
+#[test]
+fn an_old_import_without_the_dependency_names_paco_fix() {
+    let stderr = run_old_import("moved_undeclared", "blas", Some("module = \"example.com/myprogram\"\n"));
+    assert!(stderr.contains("PACO-E0902"), "{stderr}");
+    assert!(stderr.contains("`github.com/pacolang/blas`, which `paco.mod` does not declare"), "{stderr}");
+    assert!(stderr.contains("run `paco fix`"), "{stderr}");
+}
 
-    assert!(output.status.success(), "paco run failed: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n");
-    let stderr = String::from_utf8_lossy(&output.stderr);
+#[test]
+fn an_old_import_without_a_manifest_says_how_to_create_one() {
+    let stderr = run_old_import("moved_no_manifest", "numerics", None);
+    assert!(stderr.contains("PACO-E0901"), "{stderr}");
     assert!(stderr.contains("use github.com/pacolang/tensor;"), "{stderr}");
-    assert!(stderr.contains("tensor::"), "{stderr}");
-    assert!(stderr.contains("deprecated"), "{stderr}");
-}
-
-#[test]
-fn old_blas_import_without_the_dependency_declared_is_a_build_error() {
-    let program_dir = scratch::dir("moved_undeclared");
-    fs::write(program_dir.join("paco.mod"), "module = \"example.com/myprogram\"\n").unwrap();
-    fs::write(program_dir.join("main.paco"), "use stdlib::blas;\n\nfn main() {}\n").unwrap();
-
-    let output = paco().arg("run").arg(program_dir.join("main.paco")).output().unwrap();
-
-    assert!(!output.status.success(), "expected `paco run` to fail with the dependency undeclared");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("use github.com/pacolang/blas;"), "{stderr}");
-    assert!(stderr.contains("paco get github.com/pacolang/blas"), "{stderr}");
-}
-
-#[test]
-fn unmoved_std_modules_are_unaffected_by_the_alias_table() {
-    let program_dir = scratch::dir("unmoved_unaffected");
-    // No `paco.mod` at all -- `stdlib::string` must resolve exactly as before.
-    fs::write(
-        program_dir.join("main.paco"),
-        "use stdlib::string;\n\nfn main() {\n    print(\"abc\".as_bytes().len())\n}\n",
-    )
-    .unwrap();
-
-    let output = paco().arg("run").arg(program_dir.join("main.paco")).output().unwrap();
-
-    assert!(output.status.success(), "paco run failed: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-}
-
-// --- `extract-domain-libraries` task 4.4: the release scenario ---
-//
-// design.md's migration step 3 keeps `stdlib/numerics.paco`, `stdlib/math.paco`
-// and `stdlib/blas.paco` physically present in this checkout for exactly this
-// release: tasks.md task 4.4 itself says to "verify that a program with
-// the old import and no manifest still builds and warns". The spec
-// delta's "Old import without the dependency" scenario ("a program writes
-// `use stdlib::blas;` and its paco.mod does not declare the library") is
-// phrased in terms of a `paco.mod` that exists but lacks the entry
-// (`old_blas_import_without_the_dependency_declared_is_a_build_error`,
-// above) — a distinct case from no manifest at all. Reading the two as
-// unconditional (any missing declaration, manifest-less or not, is an
-// error) was tried first and reverted: it broke every not-yet-migrated
-// caller of `stdlib::numerics`/`stdlib::math`/`stdlib::blas` with no `paco.mod` at
-// all, including a dozen of this compiler's own pre-existing tests and
-// `stdlib/math.paco`/`stdlib/blas.paco`'s own internal composition — exactly
-// the "no manifest" case task 4.4 explicitly says must still build. This
-// proves the resolution: an entry file with no `paco.mod` next to it at
-// all still builds via the old `stdlib` file, with the deprecation warning.
-
-#[test]
-fn old_numerics_import_with_no_manifest_at_all_still_builds_and_warns() {
-    let program_dir = scratch::dir("release_scenario_no_manifest");
-    fs::write(
-        program_dir.join("main.paco"),
-        "use stdlib::numerics;\n\nfn main() {\n    let t = numerics::Tensor<f32, 2, 2>::zeros();\n    print(t.len())\n}\n",
-    )
-    .unwrap();
-    assert!(!program_dir.join("paco.mod").exists());
-
-    let output = paco().arg("run").arg(program_dir.join("main.paco")).output().unwrap();
-
-    assert!(output.status.success(), "paco run failed: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("use github.com/pacolang/tensor;"), "{stderr}");
-    assert!(stderr.contains("deprecated"), "{stderr}");
+    assert!(stderr.contains("paco mod init"), "{stderr}");
 }

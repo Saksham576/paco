@@ -1,7 +1,7 @@
 error[PACO-E0601] input.paco:17:5: borrow of local `buf` cannot outlive its owner
   note at input.paco:18:1: `buf` is dropped here
-error[PACO-E0601] input.paco:20:22: borrow of temporary value cannot outlive its owner
-error[PACO-E0601] input.paco:24:19: borrow of local `buf` cannot outlive its owner
+error[PACO-E0601] input.paco:21:5: borrow of temporary value cannot outlive its owner
+error[PACO-E0601] input.paco:26:5: borrow of local `buf` cannot outlive its owner
   note at input.paco:27:1: `buf` is dropped here
 error[PACO-E0604] input.paco:32:11: cannot borrow `buf` as mutable because it is already borrowed by `view`
   note at input.paco:31:23: first borrow is here

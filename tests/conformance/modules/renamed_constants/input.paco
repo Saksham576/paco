@@ -1,0 +1,12 @@
+use a::n as q;
+use b::n as r;
+
+const TWICE: i64 = q::LIMIT * 2;
+
+fn main() {
+    print(q::LIMIT);
+    print(r::LIMIT);
+    print(q::P::MAX);
+    print(r::P::MAX);
+    print(TWICE);
+}

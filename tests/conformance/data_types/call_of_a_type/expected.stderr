@@ -1,0 +1,9 @@
+error[PACO-E0302] input.paco:11:13: `S` is a type and cannot be called
+  note: write `S { n: .., m: .. }`
+error[PACO-E0302] input.paco:12:5: `Empty` is a type and cannot be called
+  note: write `Empty {}`
+error[PACO-E0302] input.paco:13:5: `E` is a type and cannot be called
+  note: name the variant to build: `E::Variant`
+error[PACO-E0302] input.paco:14:5: `U` is a type and cannot be called
+  note: write `U { a: .. }`
+error[PACO-E0302] input.paco:15:5: `A` has type i64 and cannot be called

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pacolang/paco/releases"><img alt="Latest release, including beta builds" src="https://img.shields.io/github/v/release/pacolang/paco?include_prereleases&amp;label=release&amp;color=476527&amp;labelColor=24292f"></a>
+  <a href="https://github.com/pacolang/paco/releases"><img alt="Latest release, including release candidates" src="https://img.shields.io/github/v/release/pacolang/paco?include_prereleases&amp;label=release&amp;color=476527&amp;labelColor=24292f"></a>
   <a href="https://github.com/pacolang/paco/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI on main" src="https://img.shields.io/github/actions/workflow/status/pacolang/paco/ci.yml?branch=main&amp;label=CI&amp;labelColor=24292f"></a>
   <a href="#star-history"><img alt="GitHub stars" src="https://img.shields.io/github/stars/pacolang/paco?style=flat&amp;color=9c6200&amp;labelColor=24292f"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/pacolang/paco?color=38675b&amp;labelColor=24292f"></a>
@@ -18,6 +18,7 @@
   <a href="https://pacolang.org/">Website</a> ·
   <a href="https://pacolang.org/docs/">Docs</a> ·
   <a href="https://github.com/pacolang/examples">Examples</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="docs/design/spec.md">Language spec</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -33,7 +34,7 @@ https://github.com/user-attachments/assets/0223c01c-d31e-4775-989f-f757ada706f9
 - **Concurrent tasks.** Start work with `spawn` and [pass a message](https://pacolang.org/#channels) over a typed channel.
 - **Dimensions in the type.** Paco can [catch incompatible matrix shapes](https://pacolang.org/#shapes) before the program runs.
 
-> Paco is in beta. The language and standard library are still evolving.
+> Paco 0.1.0 is a release candidate. Try it and [report what breaks](https://github.com/pacolang/paco/issues): the final version comes out when no known bug is left.
 
 ## Get started
 
@@ -134,6 +135,7 @@ Change `Grid<512, 3072>` in `main` to `Grid<768, 3072>` and check again. Run `pa
 | `paco get` | Fetch the dependencies declared in `paco.mod` |
 | `paco test` | Run the project’s tests |
 | `paco explain PACO-E0336` | Look up the cause and fix for a diagnostic |
+| `paco guide ownership` | Read how Paco does one thing, or list the topics with `paco guide` |
 | `paco run` | Build with Cranelift and run the cached executable |
 | `paco build --release` | Build an optimized native executable with LLVM in the official distribution |
 
@@ -154,14 +156,14 @@ Add `compiler/target/release` to `PATH` and keep `paco` and `paco-compile` toget
 
 ### Editors and coding agents
 
-An editor or agent can use the [diagnostic code](docs/diagnostics/README.md) and source location to find a problem even when the wording changes. On `v0.1.0-beta.1`, use `paco check main.paco --format json`. On `main`, use `paco check main.paco --json` for [JSON Lines](AGENTS.md#diagnostic-contract).
+An editor or agent can use the [diagnostic code](docs/diagnostics/README.md) and source location to find a problem even when the wording changes. Use `paco check main.paco --json` for [JSON Lines](AGENTS.md#diagnostic-contract).
 
-[Give your coding agent the Paco quick reference](AGENTS.md)
+`paco guide` prints [how to write Paco](docs/guide/overview.md) for the version you have installed, and `paco new` writes an `AGENTS.md` that sends your coding agent to it.
 
 ## Explore Paco
 
 - [Run a small HTTP server](tests/conformance/programs/http_server/input.paco) that starts a task for each connection.
-- [Follow a tensor through matrix multiplication](tests/conformance/numerics/tensor_matmul/input.paco) with a dynamic batch size and fixed feature dimensions.
+- [Follow a tensor through matrix multiplication](https://github.com/pacolang/tensor/blob/main/src/tensor_matmul_test.paco) with a dynamic batch size and fixed feature dimensions.
 - [Compute a constant at compile time](tests/conformance/comptime/constant_every_command/input.paco) using the same function you can call at runtime.
 
 [Explore the examples online](https://pacolang.org/#examples) · [Step through compile-time evaluation](https://pacolang.org/#comptime)
@@ -169,6 +171,8 @@ An editor or agent can use the [diagnostic code](docs/diagnostics/README.md) and
 | Area | Libraries |
 | --- | --- |
 | Data formats | [JSON](https://github.com/pacolang/json) · [TOML](https://github.com/pacolang/toml) |
+| Web | [HTTP](https://github.com/pacolang/http) |
+| Command line | [CLI](https://github.com/pacolang/cli) |
 | Numerical computing | [Tensor](https://github.com/pacolang/tensor) · [Math](https://github.com/pacolang/math) |
 
 The [ecosystem guide](docs/ecosystem.md) explains how libraries are versioned separately from the compiler.
@@ -187,7 +191,7 @@ The [ecosystem guide](docs/ecosystem.md) explains how libraries are versioned se
 <details>
 <summary>Working on Paco</summary>
 
-The [compiler](compiler/) and [runtime](runtime/) are written in Rust. The [standard library](stdlib/) is written in Paco. See the [compiler architecture](docs/compiler/architecture.md), [ecosystem](docs/ecosystem.md) and [roadmap](docs/implementation/requirements.md). [`selfhost/`](selfhost/) holds the first stage of a compiler written in Paco: its lexer and parser.
+The [compiler](compiler/) and [runtime](runtime/) are written in Rust. The [standard library](stdlib/) is written in Paco. See the [compiler architecture](docs/compiler/architecture.md), [ecosystem](docs/ecosystem.md) and [roadmap](docs/implementation/requirements.md). [`selfhost/`](selfhost/) holds the start of a compiler written in Paco: the lexer, the parser, name resolution and `match` analysis.
 
 Start with an [issue](https://github.com/pacolang/paco/issues). Read [AGENTS.md](AGENTS.md), branch from `main` as `<type>/<issue>` and use [Conventional Commits](https://www.conventionalcommits.org/). Link the issue in your pull request.
 

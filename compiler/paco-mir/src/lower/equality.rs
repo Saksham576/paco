@@ -40,6 +40,16 @@ impl Lowerer<'_> {
         args: &[Expr],
     ) -> Option<Operand> {
         let ty = strip_all_borrows(receiver_ty);
+        if method == "clone"
+            && args.is_empty()
+            && matches!(ty, Type::Array(_))
+            && paco_types::is_copy(ty, &std::collections::HashSet::new())
+        {
+            let (place, _) = self.lower_read_place(receiver, false);
+            let copy = self.declare_local(None, ty.clone(), false);
+            self.push(Statement::Assign(Place::Local(copy), Rvalue::Use(Operand::Copy(place))));
+            return Some(Operand::Move(Place::Local(copy)));
+        }
         let native =
             matches!(ty, Type::Int(_) | Type::Float(_) | Type::Bool | Type::Char | Type::String | Type::Tuple(_));
         if !native || self.registry.find_method_decl(&ty.name(), method).is_some() {
@@ -79,7 +89,7 @@ impl Lowerer<'_> {
                 parts.push(text(")"));
                 self.concat_strings(parts)
             }
-            Type::Struct(..) | Type::Enum(..) | Type::String => {
+            Type::Struct(..) | Type::Enum(..) | Type::Array(..) | Type::String => {
                 let value = self.borrow_of(place, &ty);
                 self.call_operator_method(&ty, "display", vec![value], Type::String)
             }
@@ -116,7 +126,7 @@ impl Lowerer<'_> {
                 self.switch_to(done);
                 Operand::Copy(Place::Local(order))
             }
-            Type::Struct(..) | Type::Enum(..) => {
+            Type::Struct(..) | Type::Enum(..) | Type::Array(..) => {
                 let operands = vec![self.borrow_of(left, &ty), self.borrow_of(right, &ty)];
                 self.call_operator_method(&ty, "cmp", operands, i64_ty)
             }
@@ -193,7 +203,7 @@ impl Lowerer<'_> {
                 }
                 return;
             }
-            Type::Struct(..) | Type::Enum(..) => {
+            Type::Struct(..) | Type::Enum(..) | Type::Array(..) => {
                 let operands = vec![self.borrow_of(left, &ty), self.borrow_of(right, &ty)];
                 self.call_operator_method(&ty, "eq", operands, Type::Bool)
             }
@@ -229,7 +239,7 @@ impl Lowerer<'_> {
             Type::Struct(name, _) if self.is_counted(name) => {
                 self.emit_call(CallTarget("$cell::clone".to_string()), vec![Operand::Copy(place)], erased)
             }
-            Type::Struct(..) | Type::Enum(..) | Type::String => {
+            Type::Struct(..) | Type::Enum(..) | Type::Array(..) | Type::String => {
                 let value = self.borrow_of(place, ty);
                 self.call_operator_method(ty, "clone", vec![value], erased)
             }
@@ -244,8 +254,8 @@ impl Lowerer<'_> {
         (Operand::Copy(Place::Local(borrow)), ty)
     }
 
-    /// Calls `method` of a trait the compiler knows on `ty`, a struct, an enum
-    /// or a `string`; `operands` are the receiver and the arguments.
+    /// Calls `method` of a trait the compiler knows on `ty`, a struct, an enum,
+    /// an array or a `string`; `operands` are the receiver and the arguments.
     pub(super) fn call_operator_method(
         &mut self,
         ty: &Type,

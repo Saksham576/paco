@@ -1,0 +1,62 @@
+module main;
+
+
+#[derive(Copy)]
+struct Part<'a> {
+    r: &'a i64,
+}
+
+methods Part: Add {
+    fn add(&self, other: Part) -> Part { other }
+}
+
+fn first(v: &Vec<i64>) -> Option<&i64> { v.get(0) }
+
+fn check(v: &Vec<i64>) -> Result<i64, &i64> { Err(&v[0]) }
+
+fn by_try() -> Option<i64> {
+    let mut v = Vec::new();
+    v.push(1);
+    let x = first(&v)?;
+    v.push(2);
+    Some(*x)
+}
+
+fn by_error() -> Result<i64, &i64> {
+    let mut v = Vec::new();
+    v.push(1);
+    let n = check(&v)?;
+    Ok(n)
+}
+
+fn by_unsafe() {
+    let mut v = Vec::new();
+    v.push(1);
+    let x = unsafe { &v };
+    v.push(2);
+    print(x.len());
+}
+
+fn by_operator() {
+    let a = 1;
+    let mut b = 2;
+    let left = Part { r: &a };
+    let sum = left + Part { r: &b };
+    b = 3;
+    print(*sum.r);
+}
+
+fn by_select(rx: Receiver<i64>) {
+    let mut v = Vec::new();
+    v.push(1);
+    let x = select {
+        _ = rx.recv() => &v,
+        default => &v,
+    };
+    v.push(2);
+    print(x.len());
+}
+
+fn main() {
+    print(by_try());
+}

@@ -128,7 +128,10 @@ fn without_newline(line: string) -> Option<string> {
     if len == 0 {
         return Option::None;
     }
-    string_slice_utf8(&line, 0, len - 1)
+    match string_slice_utf8(&line, 0, len - 1) {
+        Some(text) => Option::Some(text.clone()),
+        None => Option::None,
+    }
 }
 
 /// Writes `text` to stdout and adds nothing, unlike `print`. The two share one

@@ -1,0 +1,110 @@
+struct AddN {
+    n: i64,
+
+    fn call(&self, x: i64) -> i64 { self.n + x }
+}
+
+struct Counter {
+    count: i64,
+
+    fn call(&mut self, by: i64) -> i64 {
+        self.count += by;
+        self.count
+    }
+}
+
+struct Greeting {
+    text: string,
+}
+
+methods Greeting: Call {
+    fn call(&self) { print(self.text.clone()); }
+}
+
+/// Gives away what it holds, so it can be called once.
+struct Once {
+    text: string,
+
+    fn call(self, suffix: string) -> string { self.text + suffix }
+}
+
+struct Pick<T> {
+    items: Vec<T>,
+
+    fn call(&self, i: i64) -> &T { &self.items[i] }
+}
+
+struct Handler {
+    add: AddN,
+}
+
+struct Holder {
+    text: string,
+
+    fn drop(&mut self) { print("drop " + self.text); }
+    fn call(&self, n: i64) -> i64 { n * 2 }
+}
+
+fn holder(text: string) -> Holder { Holder { text: text } }
+
+fn through(add: &AddN) -> i64 { add(10) }
+
+fn bump(counter: &mut Counter) -> i64 { counter(5) }
+
+fn greet<F: Call>(f: &F) { f(); }
+
+fn greet_any(f: &dyn Call) { f(); }
+
+fn adder(n: i64) -> AddN { AddN { n: n } }
+
+comptime fn table() -> i64 {
+    let add = AddN { n: 40 };
+    add(2)
+}
+
+const ANSWER: i64 = table();
+
+fn main() {
+    let add = AddN { n: 3 };
+    print(add(4));
+    print(add(add(1)));
+    print(through(&add));
+    print(adder(7)(1));
+
+    let mut counter = Counter { count: 0 };
+    counter(2);
+    print(bump(&mut counter));
+    print(counter.count);
+
+    let greeting = Greeting { text: "hello" };
+    greeting();
+    greet(&greeting);
+    greet_any(&greeting);
+
+    let once = Once { text: "on" };
+    print(once("ce"));
+
+    let mut items = Vec::new();
+    items.push("a");
+    items.push("b");
+    let pick = Pick { items: items };
+    print(pick(1));
+
+    let handler = Handler { add: AddN { n: 100 } };
+    print((handler.add)(1));
+
+    print(holder("temporary")(4));
+
+    let added = |x: i64| add(x);
+    print(added(20));
+
+    let shared = Rc::new(AddN { n: 1000 });
+    print(shared(1));
+
+    let task = spawn add(30);
+    match task.join() {
+        Ok(sum) => print(sum),
+        Err(_) => print("the task panicked"),
+    }
+    print(ANSWER);
+}

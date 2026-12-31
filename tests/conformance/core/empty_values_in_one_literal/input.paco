@@ -1,0 +1,56 @@
+struct Both<X, Y> { a: Vec<X>, b: Vec<Y> }
+
+struct One<T> { items: Vec<T>, n: i64 }
+
+struct Maybe<X, Y> { a: Option<X>, b: Option<Y> }
+
+enum Two<A, B> { Of(Vec<A>, Vec<B>) }
+
+fn both<A, B>(a: Vec<A>, b: Vec<B>) -> Both<A, B> { Both { a: a, b: b } }
+
+fn takes(m: Maybe<i64, string>) -> bool { m.a.is_none() && m.b.is_none() }
+
+fn main() {
+    let mut made = Both { a: Vec::new(), b: Vec::new() };
+    made.a.push(1);
+    made.b.push("x");
+    print(made.a.len() + made.b.len());
+
+    let mut one = One { items: Vec::new(), n: 2 };
+    one.items.push("s");
+    print(one.items.len() + one.n);
+
+    let nothing = Maybe { a: None, b: None };
+    print(takes(nothing));
+
+    let mut nested = Both { a: Vec::new(), b: Vec::new() };
+    let mut inner = Both { a: Vec::new(), b: Vec::new() };
+    inner.a.push(true);
+    inner.b.push(1);
+    nested.a.push(inner);
+    nested.b.push('c');
+    print(nested.a.len());
+
+    let mut called = both(Vec::new(), Vec::new());
+    called.a.push(1);
+    called.b.push("y");
+    print(called.b[0]);
+
+    let (left, right) = (Vec::new(), Vec::new());
+    let mut l = left;
+    let mut r = right;
+    l.push(1);
+    r.push("z");
+    print(r[0]);
+
+    let two = Two::Of(Vec::new(), Vec::new());
+    match two {
+        Two::Of(first, second) => {
+            let mut x = first;
+            let mut y = second;
+            x.push(1);
+            y.push("w");
+            print(y[0]);
+        }
+    }
+}

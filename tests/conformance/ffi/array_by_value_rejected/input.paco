@@ -1,0 +1,8 @@
+extern "C" {
+    fn takes(a: [f32; 4]) -> i32;
+    fn gives() -> [u8; 2];
+}
+
+pub extern "C" fn exported(a: [i64; 2]) -> i64 { a[0] }
+
+fn main() {}

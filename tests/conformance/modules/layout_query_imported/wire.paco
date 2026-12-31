@@ -1,0 +1,9 @@
+module wire;
+
+#[repr(C, packed)]
+pub struct Header { pub tag: u8, pub len: u32, crc: u16 }
+
+const HEADER_SIZE: i64 = size_of<Header>();
+const LEN_AT: i64 = offset_of<Header>(len);
+
+pub fn total() -> i64 { HEADER_SIZE + LEN_AT }

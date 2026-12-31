@@ -1,0 +1,3 @@
+use stdlib::io::{read_file};
+
+fn main() {}

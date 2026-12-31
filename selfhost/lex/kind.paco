@@ -1,6 +1,6 @@
 module lex;
 
-#[derive(Copy)]
+#[derive(Copy, Clone, Eq)]
 #[repr(u8)]
 pub enum TokenKind {
     Fn,
@@ -99,11 +99,6 @@ pub enum TokenKind {
 }
 
 pub methods TokenKind {
-    // shortcut: #412, `#[derive(Eq)]` generates nothing in an imported module.
-    pub fn eq(&self, other: &TokenKind) -> bool {
-        self as u8 == *other as u8
-    }
-
     pub fn name(&self) -> string {
         match self {
             TokenKind::Fn => "Fn",

@@ -1,0 +1,5 @@
+module text;
+
+pub fn same(value: &string) -> &string {
+    value
+}

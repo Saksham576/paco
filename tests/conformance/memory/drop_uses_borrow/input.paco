@@ -1,0 +1,90 @@
+module main;
+
+struct Guard<'a> {
+    p: &'a mut i64,
+
+    fn drop(&mut self) {
+        *self.p = 5;
+    }
+}
+
+struct Look<'a> {
+    s: &'a string,
+
+    fn drop(&mut self) {
+        print(*self.s);
+    }
+}
+
+fn eat<T>(value: T) {}
+
+fn tail() -> i64 {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    n
+}
+
+fn returned() -> i64 {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    return n;
+}
+
+fn assigned() {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    n = 2;
+}
+
+fn in_an_option() -> i64 {
+    let mut n = 1;
+    let guard = Some(Guard { p: &mut n });
+    n
+}
+
+fn in_a_tuple() -> i64 {
+    let mut n = 1;
+    let (guard, k) = (Guard { p: &mut n }, 2);
+    n
+}
+
+fn in_a_vec() -> i64 {
+    let mut n = 1;
+    let mut guards = Vec::new();
+    guards.push(Guard { p: &mut n });
+    n
+}
+
+fn in_an_arm() -> i64 {
+    let mut n = 1;
+    let held = Some(Guard { p: &mut n });
+    match held {
+        Some(guard) => { n },
+        None => 0,
+    }
+}
+
+fn moved_on_one_path(c: bool) -> i64 {
+    let mut n = 1;
+    let guard = Guard { p: &mut n };
+    if c {
+        eat(guard);
+    }
+    n
+}
+
+fn owner_moved() {
+    let s = "a" + "b";
+    let look = Look { s: &s };
+    eat(s);
+}
+
+fn owner_dropped_first() {
+    let mut looks: Vec<Look> = Vec::new();
+    let s = "a" + "b";
+    looks.push(Look { s: &s });
+}
+
+fn main() {
+    tail();
+}

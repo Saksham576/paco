@@ -1,5 +1,6 @@
 module ast;
 
+use pacoc/text;
 use stdlib::string;
 
 pub methods MethodsBlock {
@@ -61,8 +62,7 @@ fn base_method_name(name: &string) -> string {
     if !name.starts_with(&"<") {
         return name.clone();
     }
-    let parts = name.split(&">::");
-    parts[parts.len() - 1].clone()
+    text::after_last(name, &">::")
 }
 
 /// Renders one type as it is written in source.
@@ -72,6 +72,7 @@ pub fn format_ty(ty: &Ty) -> string {
         Ty::Generic { path, args, .. } => path.join(&"::") + "<" + format_tys(args) + ">",
         Ty::Tuple(tys, _) => "(" + format_tys(tys) + ")",
         Ty::Slice(inner, _) => "[]" + format_ty(inner),
+        Ty::Array(args, _) => "[" + format_ty(&args[0]) + "; " + format_ty(&args[1]) + "]",
         Ty::Borrow { mutable, lifetime, ty: inner, .. } => {
             let mut text = "&";
             if let Some(lifetime) = lifetime {
@@ -86,7 +87,10 @@ pub fn format_ty(ty: &Ty) -> string {
             let pointer = if *mutable { "*mut " } else { "*const " };
             pointer + format_ty(inner)
         }
-        Ty::Dyn { trait_path, .. } => "dyn " + trait_path.join(&"::"),
+        Ty::Dyn { trait_path, args, .. } => {
+            let text = "dyn " + trait_path.join(&"::");
+            if args.is_empty() { text } else { text + "<" + format_tys(args) + ">" }
+        }
         Ty::Fn { params, return_ty, extern_abi, is_unsafe, is_move, .. } => {
             let mut text = "";
             if *is_move {

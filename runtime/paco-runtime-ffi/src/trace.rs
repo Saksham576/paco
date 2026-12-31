@@ -86,7 +86,10 @@ impl Symbols {
             "__paco_entry" => "main".to_string(),
             thunk if thunk.starts_with("__paco_spawn_thunk_") => "<spawned task>".to_string(),
             thunk if thunk.starts_with("__paco_closure_thunk_") => "<closure>".to_string(),
-            name => display_name(name),
+            name => match name.strip_prefix("__paco_generator_thunk_").and_then(|rest| rest.split_once('_')) {
+                Some((_, iter_fn)) => display_name(iter_fn),
+                None => display_name(name),
+            },
         }
     }
 }

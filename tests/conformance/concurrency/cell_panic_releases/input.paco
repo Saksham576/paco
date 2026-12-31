@@ -13,5 +13,6 @@ fn main() {
         Ok(_) => print("no panic"),
         Err(error) => print(error.message()),
     }
+    shared.set(Vec::new());
     print(shared.read(|list| list.len()));
 }

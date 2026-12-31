@@ -4,7 +4,7 @@ error[PACO-E0504] input.paco:28:17: cannot move out of `*b`: it is behind a borr
   note: `b` borrows it and `b.clone()` copies it
 error[PACO-E0504] input.paco:29:5: cannot move out of `owner`: it is inside a `Box`; borrow it or `clone()` it
   note: `&owner` borrows it and `owner.clone()` copies it
-error[PACO-E0601] input.paco:32:15: borrow of local `b` cannot outlive its owner
+error[PACO-E0601] input.paco:34:5: borrow of local `b` cannot outlive its owner
   note at input.paco:35:1: `b` is dropped here
 error[PACO-E0504] input.paco:39:17: cannot move out of `b`: it is inside a `Box`; borrow it or `clone()` it
   note: `&b` borrows it and `b.clone()` copies it

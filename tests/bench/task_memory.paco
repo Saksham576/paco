@@ -1,0 +1,39 @@
+module main;
+
+use stdlib::env;
+use stdlib::io;
+use stdlib::string;
+
+fn idle(ready: Arc<Sender<bool>>, wake: Arc<Receiver<bool>>) {
+    let _ = ready.send(true);
+    let _ = wake.recv();
+}
+
+/// The memory the process has resident, in bytes, as Linux reports it.
+fn resident() -> i64 {
+    let status = io::read_file(&"/proc/self/status").unwrap();
+    for line in status.lines() {
+        if line.starts_with(&"VmRSS:") {
+            let kib = line.split(&":").get(1).unwrap().split(&"kB").get(0).unwrap().trim();
+            return kib.parse_int().unwrap() * 1024;
+        }
+    }
+    panic("no VmRSS in /proc/self/status")
+}
+
+/// Prints the resident bytes each of N tasks parked in `recv` adds.
+fn main() {
+    let count = env::args().get(1).unwrap().parse_int().unwrap();
+    let (ready, started) = channel<bool>(capacity: 1024);
+    let (_wake, never) = channel<bool>(capacity: 1);
+    let ready = Arc::new(ready);
+    let never = Arc::new(never);
+    let before = resident();
+    for _ in 0..count {
+        spawn idle(ready.clone(), never.clone());
+    }
+    for _ in 0..count {
+        let _ = started.recv();
+    }
+    print((resident() - before) / count);
+}

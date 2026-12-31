@@ -1,0 +1,40 @@
+struct Item {
+    id: i64,
+}
+
+fn wrap(item: Item) -> Item {
+    item
+}
+
+fn used_after(out: &Sender<Item>, inp: &Receiver<i64>, item: Item) {
+    select {
+        r = out.send(item) => {}
+        v = inp.recv() => print(item.id),
+    }
+    print(item.id);
+}
+
+fn moved_while_offered(out: &Sender<Item>, other: &Sender<Item>, item: Item) {
+    select {
+        r = out.send(item) => {}
+        r = other.send(wrap(item)) => {}
+    }
+}
+
+fn offered_twice(out: &Sender<Item>, other: &Sender<Item>, item: Item) {
+    select {
+        r = out.send(item) => {}
+        r = other.send(item) => {}
+    }
+}
+
+fn result_moved_twice(items: Receiver<Item>) {
+    select {
+        r = items.recv() => {
+            let whole = r;
+            let again = r;
+        }
+    }
+}
+
+fn main() {}

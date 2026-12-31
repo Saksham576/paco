@@ -1,0 +1,13 @@
+error[PACO-E0376] input.paco:6:1: the union `Plain` needs `#[repr(C)]`
+  note: a union exists to share memory with C; use an `enum` for a value that is one of several things
+error[PACO-E0376] input.paco:9:15: field `s` of the union `Owner` has type `string`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, a `#[repr(C)]` struct or union, or an array of one of these
+error[PACO-E0376] input.paco:9:26: field `v` of the union `Owner` has type `Vec<i64>`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, a `#[repr(C)]` struct or union, or an array of one of these
+error[PACO-E0376] input.paco:9:39: field `r` of the union `Owner` has type `&i64`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, a `#[repr(C)]` struct or union, or an array of one of these
+error[PACO-E0376] input.paco:9:48: field `t` of the union `Owner` has type `(i32, i32)`
+  note: a field may be an integer, a float, `bool`, a raw pointer, an `extern "C" fn` pointer, a `#[repr(C)]` struct or union, or an array of one of these
+error[PACO-E0376] input.paco:12:1: the union `Many` cannot have type parameters
+error[PACO-E0376] input.paco:15:5: the union `Many` can only declare fields
+error[PACO-E0376] input.paco:18:1: the union `Good` cannot have methods

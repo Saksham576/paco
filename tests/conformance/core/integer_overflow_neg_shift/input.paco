@@ -1,0 +1,199 @@
+fn or_default<T: Display>(value: Option<T>) -> string {
+    match value {
+        Some(value) => value.display(),
+        None => "None",
+    }
+}
+
+fn neg_i8(x: i8) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_i8(x: i8, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn neg_u8(x: u8) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_u8(x: u8, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn neg_i32(x: i32) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_i32(x: i32, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn neg_u32(x: u32) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_u32(x: u32, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn neg_i64(x: i64) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_i64(x: i64, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn neg_u64(x: u64) {
+    let (value, overflowed) = x.overflowing_neg();
+    print(or_default(x.checked_neg()));
+    print(x.wrapping_neg());
+    print(x.saturating_neg());
+    print(value);
+    print(overflowed);
+}
+
+fn shift_u64(x: u64, by: i64) {
+    let (left, left_overflowed) = x.overflowing_shl(by);
+    let (right, right_overflowed) = x.overflowing_shr(by);
+    print(or_default(x.checked_shl(by)));
+    print(or_default(x.checked_shr(by)));
+    print(x.wrapping_shl(by));
+    print(x.wrapping_shr(by));
+    print(left);
+    print(left_overflowed);
+    print(right);
+    print(right_overflowed);
+}
+
+fn rotated(x: u32, by: u8) -> u32 {
+    x.wrapping_shl(by) | x.wrapping_shr(by.wrapping_neg())
+}
+
+fn shifted_by_i8(x: i64, by: i8) -> i64 {
+    x.wrapping_shl(by)
+}
+
+fn checked_by_i8(x: i64, by: i8) -> Option<i64> {
+    x.checked_shl(by)
+}
+
+fn main() {
+    let low: i8 = -128;
+    let high: i8 = 127;
+    neg_i8(low);
+    neg_i8(high);
+    shift_i8(high, 7);
+    shift_i8(high, 8);
+    shift_i8(low, -1);
+    let low: u8 = 0;
+    let high: u8 = 255;
+    neg_u8(low);
+    neg_u8(high);
+    shift_u8(high, 7);
+    shift_u8(high, 8);
+    shift_u8(low, -1);
+    let low: i32 = -2147483648;
+    let high: i32 = 2147483647;
+    neg_i32(low);
+    neg_i32(high);
+    shift_i32(high, 31);
+    shift_i32(high, 32);
+    shift_i32(low, -1);
+    let low: u32 = 0;
+    let high: u32 = 4294967295;
+    neg_u32(low);
+    neg_u32(high);
+    shift_u32(high, 31);
+    shift_u32(high, 32);
+    shift_u32(low, -1);
+    let low: i64 = -9223372036854775808;
+    let high: i64 = 9223372036854775807;
+    neg_i64(low);
+    neg_i64(high);
+    shift_i64(high, 63);
+    shift_i64(high, 64);
+    shift_i64(low, -1);
+    let low: u64 = 0;
+    let high: u64 = 18446744073709551615;
+    neg_u64(low);
+    neg_u64(high);
+    shift_u64(high, 63);
+    shift_u64(high, 64);
+    shift_u64(low, -1);
+    print(shifted_by_i8(1, -3));
+    print(or_default(checked_by_i8(1, -3)));
+    print(rotated(0x80000001, 4));
+    print(rotated(0x80000001, 0));
+}

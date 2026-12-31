@@ -110,3 +110,11 @@ pub struct SystemTime {
 pub fn sleep(d: Duration) {
     rt_sleep_ns(d.nanos)
 }
+
+pub methods Scope {
+    /// Cancels the scope's tasks when `d` has passed. The earliest deadline
+    /// holds when there are several.
+    pub fn deadline(&self, d: Duration) {
+        rt_scope_deadline(&self, d.nanos)
+    }
+}

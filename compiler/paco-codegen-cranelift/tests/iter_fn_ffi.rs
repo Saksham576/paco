@@ -1,7 +1,5 @@
-//! Confirms `paco-codegen-cranelift` compiles `iter fn`/`yield`/`.next()`
-//! (task 6's reuse of thunk outlining) into working calls against the
-//! real `paco-runtime-ffi` generator functions — JIT-linked directly,
-//! matching `channel_ffi.rs`/`spawn_ffi.rs`/`select_ffi.rs`'s pattern.
+//! Compiles an `iter fn` and the calls of its generator's `next`, and runs
+//! them in the JIT.
 
 use std::mem;
 
@@ -37,19 +35,15 @@ fn jit_module() -> JITModule {
     builder.symbol("paco_rt_sender_close", paco_runtime_ffi::paco_rt_sender_close as *const u8);
     builder.symbol("paco_rt_receiver_close", paco_runtime_ffi::paco_rt_receiver_close as *const u8);
     builder.symbol("paco_rt_join", paco_runtime_ffi::paco_rt_join as *const u8);
+    builder.symbol("paco_rt_start_task", paco_runtime_ffi::paco_rt_start_task as *const u8);
     builder.symbol("paco_rt_sender_retain", paco_runtime_ffi::paco_rt_sender_retain as *const u8);
     builder.symbol("paco_rt_sender_release", paco_runtime_ffi::paco_rt_sender_release as *const u8);
     builder.symbol("paco_rt_receiver_retain", paco_runtime_ffi::paco_rt_receiver_retain as *const u8);
     builder.symbol("paco_rt_receiver_release", paco_runtime_ffi::paco_rt_receiver_release as *const u8);
     builder.symbol("paco_rt_join_handle_retain", paco_runtime_ffi::paco_rt_join_handle_retain as *const u8);
     builder.symbol("paco_rt_join_handle_release", paco_runtime_ffi::paco_rt_join_handle_release as *const u8);
-    builder.symbol("paco_rt_generator_retain", paco_runtime_ffi::paco_rt_generator_retain as *const u8);
-    builder.symbol("paco_rt_generator_release", paco_runtime_ffi::paco_rt_generator_release as *const u8);
     builder.symbol("paco_rt_spawn", paco_runtime_ffi::paco_rt_spawn as *const u8);
-    builder.symbol("paco_rt_receiver_is_ready", paco_runtime_ffi::paco_rt_receiver_is_ready as *const u8);
-    builder.symbol("paco_rt_generator_new", paco_runtime_ffi::paco_rt_generator_new as *const u8);
-    builder.symbol("paco_rt_generator_yield", paco_runtime_ffi::paco_rt_generator_yield as *const u8);
-    builder.symbol("paco_rt_generator_next", paco_runtime_ffi::paco_rt_generator_next as *const u8);
+    builder.symbol("paco_rt_select", paco_runtime_ffi::paco_rt_select as *const u8);
     JITModule::new(builder)
 }
 
@@ -71,11 +65,8 @@ fn lower_all_functions(source: &str) -> (Vec<(String, Body)>, Module) {
         .iter()
         .flat_map(|item| match item {
             Item::Fn(function) => {
-                let (body, outlined) = if function.is_iter {
-                    paco_mir::lower_iter_fn(function, &typed, &registry, &drops, &layouts, Profile::Debug)
-                } else {
-                    paco_mir::lower_function(function, &typed, &registry, &drops, &layouts, Profile::Debug)
-                };
+                let (body, outlined) =
+                    paco_mir::lower_function(function, &typed, &registry, &drops, &layouts, Profile::Debug);
                 let mut result = vec![(function.name.clone(), body)];
                 result.extend(outlined);
                 result

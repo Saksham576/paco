@@ -5,6 +5,7 @@ use pacoc/text;
 use stdlib::string;
 
 /// A pattern lowered against the type it is matched with.
+#[derive(Clone)]
 enum Pt {
     Wild,
     /// A constructor of a closed type: a variant, `true`/`false`, a tuple. The
@@ -15,27 +16,6 @@ enum Pt {
     /// Integers or characters; a literal is a range of one.
     Range(ScalarRange),
     Or(Vec<Pt>),
-
-    fn clone(&self) -> Pt {
-        match self {
-            Pt::Wild => Pt::Wild,
-            Pt::Con { name, fields, names } => {
-                Pt::Con { name: name.clone(), fields: clone_patterns(fields), names: names.clone() }
-            }
-            Pt::Value(key) => Pt::Value(key.clone()),
-            Pt::Range(range) => Pt::Range(*range),
-            Pt::Or(alternatives) => Pt::Or(clone_patterns(alternatives)),
-        }
-    }
-}
-
-// shortcut: #516, `Vec::clone` crashes on a type of an imported module.
-fn clone_patterns(patterns: &Vec<Pt>) -> Vec<Pt> {
-    let mut copy: Vec<Pt> = Vec::new();
-    for pattern in patterns {
-        copy.push(pattern.clone());
-    }
-    copy
 }
 
 fn is_wild(pattern: &Pt) -> bool {
@@ -72,7 +52,7 @@ fn rest_of(row: &Vec<Pt>) -> Vec<Pt> {
 
 /// `fields` in place of the first column of `row`.
 fn joined(fields: &Vec<Pt>, row: &Vec<Pt>) -> Vec<Pt> {
-    let mut columns = clone_patterns(fields);
+    let mut columns = fields.clone();
     for index in 1..row.len() {
         columns.push(row[index].clone());
     }
@@ -95,7 +75,7 @@ fn is_present(rows: &Vec<Vec<Pt>>, constructor: &string) -> bool {
 fn expand_or(rows: &Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
     let mut expanded: Vec<Vec<Pt>> = Vec::new();
     for row in rows {
-        push_expanded(clone_patterns(row), &mut expanded);
+        push_expanded(row.clone(), &mut expanded);
     }
     expanded
 }
@@ -136,16 +116,12 @@ fn default_rows(rows: &Vec<Vec<Pt>>) -> Vec<Vec<Pt>> {
 }
 
 /// Whether a row whose first pattern is `row_head` matches every value that
-/// `pattern` does, for a literal or a range.
+/// `pattern` does, for a literal of a type without an order.
 fn covers(row_head: &Pt, pattern: &Pt) -> bool {
     match row_head {
         Pt::Wild => true,
         Pt::Value(covering) => match pattern {
             Pt::Value(covered) => *covering == *covered,
-            _ => false,
-        },
-        Pt::Range(range) => match pattern {
-            Pt::Range(other) => range.contains(other),
             _ => false,
         },
         _ => false,
@@ -215,7 +191,7 @@ fn lower<S: Signature>(pattern: &ast::Pat, ty: &S::Ty, signature: &S) -> Option<
         // Only a `quote` template holds one, and substitution replaces it.
         ast::Pat::Splice(_, _) => None,
         ast::Pat::Range { start, end, inclusive, .. } => match signature.shape(ty) {
-            Shape::Open => match scalar_range(start, end, *inclusive) {
+            Shape::Ints { .. } | Shape::Chars => match scalar_range(start, end, *inclusive) {
                 Some(range) => Some(Pt::Range(range)),
                 None => None,
             },
@@ -271,10 +247,11 @@ fn lower_literal<T>(literal: &ast::Literal, shape: Shape<T>) -> Option<Pt> {
             }
             None
         }
-        Shape::Open => match scalar_of(literal) {
+        Shape::Ints { .. } | Shape::Chars => match scalar_of(literal) {
             Some(value) => Some(Pt::Range(ScalarRange { start: value, end: value, inclusive: true })),
-            None => Some(Pt::Value(literal_key(literal))),
+            None => None,
         },
+        Shape::Open => Some(Pt::Value(literal_key(literal))),
         Shape::Unknown => None,
     }
 }
@@ -342,8 +319,7 @@ fn lower_named<S: Signature>(
 
 /// The last segment of a qualified name.
 fn short_name(name: &string) -> string {
-    let segments = name.split(&"::");
-    segments[segments.len() - 1].clone()
+    text::after_last(name, &"::")
 }
 
 fn is_irrefutable_pattern(pattern: &ast::Pat) -> bool {

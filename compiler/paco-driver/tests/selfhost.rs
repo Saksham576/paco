@@ -28,6 +28,9 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Holds the deepest tree the parser accepts in an unoptimised `pacoc`.
+const STACK_SIZE: &str = "268435456";
+
 /// Every `.paco` file under `root`, in path order.
 fn paco_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -74,7 +77,11 @@ fn difference(pacoc: &Path, command: &str, file: &Path) -> Option<String> {
         Ok(text) => (text, String::new(), 0),
         Err(diagnostics) => (String::new(), diagnostics, 1),
     };
-    let output = Command::new(pacoc).args([command, path]).output().expect("pacoc should run");
+    let output = Command::new(pacoc)
+        .args([command, path])
+        .env("PACO_TASK_STACK", STACK_SIZE)
+        .output()
+        .expect("pacoc should run");
     let printed = [String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)];
     if output.status.code() != Some(status) {
         return Some(format!("{command} {path}: {}, expected exit status {status}\n{}", output.status, printed[1]));
@@ -107,8 +114,10 @@ fn the_front_end_in_paco_prints_what_the_rust_one_does() {
                 .chunks(files.len().div_ceil(workers))
                 .map(|files| {
                     scope.spawn(|| {
-                        let runs = files.iter().flat_map(|file| COMMANDS.map(|command| (command, file)));
-                        runs.filter_map(|(command, file)| difference(&pacoc, command, file)).collect::<Vec<_>>()
+                        paco_driver::with_deep_stack(|| {
+                            let runs = files.iter().flat_map(|file| COMMANDS.map(|command| (command, file)));
+                            runs.filter_map(|(command, file)| difference(&pacoc, command, file)).collect::<Vec<_>>()
+                        })
                     })
                 })
                 .collect();

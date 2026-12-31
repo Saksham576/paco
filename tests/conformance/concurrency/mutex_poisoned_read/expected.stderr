@@ -1,0 +1,6 @@
+panic at input.paco:6:9: boom
+   at <closure> (input.paco:6:9)
+   at bad (input.paco:4:5)
+   at <spawned task> (input.paco:12:20)
+panic at input.paco:13:11: `Mutex` is poisoned: a task panicked while updating it
+   at main (input.paco:13:11)

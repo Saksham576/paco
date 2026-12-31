@@ -21,7 +21,9 @@ host_arch="$(uname -m)"
 exe=""
 [ "$os" != windows ] || exe=.exe
 
-expected="bin/paco$exe
+expected="LICENSE
+THIRD-PARTY-NOTICES.txt
+bin/paco$exe
 bin/paco-compile$exe
 lib/paco/bin/rust-lld$exe"
 case "$os" in
@@ -87,6 +89,13 @@ dist_paco build "$home/main.paco"
 [ "$("$home/main$exe" | tr -d '\r')" = 42 ]
 [ "$(dist_paco run "$home/main.paco" | tr -d '\r')" = 42 ]
 rm "$home/main$exe"
+# What the README tells a new user to type.
+(
+  cd "$home"
+  dist_paco new hello > /dev/null
+  cd hello
+  [ "$(dist_paco run | tr -d '\r')" = "Hello, world!" ]
+)
 dist_paco build --release "$home/main.paco" 2> "$home/release.stderr"
 [ "$("$home/main$exe" | tr -d '\r')" = 42 ]
 if [ -n "${PACO_NO_LLVM:-}" ]; then

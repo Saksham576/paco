@@ -1,0 +1,25 @@
+use text;
+
+struct T { n: i64 }
+struct R { n: i64 }
+
+fn held(t: string) -> Vec<&string> {
+    let mut v: Vec<&string> = Vec::new();
+    v.push(&t);
+    v
+}
+
+fn wrapped(t: string) -> text::Kept<&string> {
+    text::keep(&t)
+}
+
+fn shared(t: string) -> Rc<&string> {
+    Rc::new(&t)
+}
+
+fn main() {
+    print(held("a" + "b")[0]);
+    print(wrapped("a" + "b").value);
+    print(*shared("a" + "b").get());
+    print(T { n: 1 }.n + R { n: 1 }.n);
+}

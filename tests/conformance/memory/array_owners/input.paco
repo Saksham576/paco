@@ -1,0 +1,79 @@
+struct Noisy {
+    id: i64,
+
+    fn drop(&mut self) { print("drop " + self.id.to_string()); }
+
+    fn clone(&self) -> Noisy { print("clone " + self.id.to_string()); Noisy { id: self.id + 10 } }
+}
+
+struct View<const N: i64> {
+    items: &[i64; N],
+
+    fn at(&self, i: i64) -> i64 { self.items[i] }
+}
+
+enum Shape { Points([i64; 3]), Names([string; 2]), Nothing }
+
+struct Holder { names: [string; 2], n: i64 }
+
+fn take(items: [Noisy; 2]) -> i64 { items[0].id + items[1].id }
+
+fn first_of(items: [Noisy; 2]) -> Noisy {
+    for item in items { return item; }
+    Noisy { id: 99 }
+}
+
+fn by_ref(a: & &[i64; 3]) -> i64 { (*a)[1] }
+
+fn total(xs: &[i64; 3]) -> i64 { let mut s = 0; for x in xs { s += *x; } s }
+
+fn change(xs: &mut [i64; 3]) { xs[1] = 50; let r = &mut xs[2]; *r = 60; }
+
+iter fn walk(a: [i64; 3]) -> i64 { for x in a { yield x * 2; } }
+
+fn pair() -> ([i64; 2], [string; 2]) { ([1, 2], ["p", "q"]) }
+
+fn largest<T: Ord + Copy, const N: i64>(xs: [T; N]) -> T {
+    let mut best = xs[0];
+    for i in 1..xs.len() { if xs[i] > best { best = xs[i]; } }
+    best
+}
+
+fn main() {
+    let a = [1, 2, 3];
+    let v = View { items: &a };
+    print(v.at(2));
+    let r = &a;
+    print(by_ref(&r));
+    print(total(r));
+    print(take([Noisy { id: 1 }, Noisy { id: 2 }]));
+    print("-");
+    let one = first_of([Noisy { id: 3 }, Noisy { id: 4 }]);
+    print(one.id);
+    print("-");
+    let two = [Noisy { id: 5 }, Noisy { id: 6 }];
+    let three = two.clone();
+    print(three[1].id);
+    let mut c = a;
+    change(&mut c);
+    print(c);
+    print(a);
+    let shapes = [Shape::Points([1, 2, 3]), Shape::Names(["n", "m"]), Shape::Nothing];
+    for s in &shapes {
+        match s {
+            Shape::Points(p) => print(p[2]),
+            Shape::Names(n) => print(n[0] + n[1]),
+            Shape::Nothing => print("nothing"),
+        }
+    }
+    let mut h = Holder { names: ["a", "b"], n: 1 };
+    h.names[1] = "z" + h.names[0];
+    print(h.names);
+    let Holder { names, n } = h;
+    print(names[1]);
+    for x in walk([1, 2, 3]) { print(x); }
+    let (x, y) = pair();
+    print(x[1]);
+    print(y[1]);
+    print(largest([1.5, 9.5, 2.0]));
+}

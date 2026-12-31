@@ -256,3 +256,33 @@ fn a_root_file_declaring_another_module_than_the_entrys_is_an_error() {
     let error = run(cli).unwrap_err();
     assert!(error.contains("PACO-E1005"), "{error}");
 }
+
+#[test]
+fn an_ambiguous_domain_import_suggests_the_slash_form() {
+    let dir = scratch::dir("ambiguous_domain_import");
+    fs::write(dir.join("paco.mod"), "module = \"dup\"\n").unwrap();
+    for sub in ["a/util", "b/util"] {
+        let path = dir.join(sub).join("util.paco");
+        fs::create_dir_all(path.parent().expect("module directory has a parent")).unwrap();
+        fs::write(path, "module util;\n\npub fn f() -> i64 { 7 }\n").unwrap();
+    }
+    let main_path = dir.join("main.paco");
+    fs::write(&main_path, "module dup;\n\nuse dup/a/util;\nuse dup/b/util;\n\nfn main() {\n    print(util::f());\n}\n")
+        .unwrap();
+
+    let cli = Cli::try_parse_from(["paco", "check", main_path.to_str().unwrap()]).unwrap();
+    let error = run(cli).unwrap_err();
+    assert!(error.contains("PACO-E1006"), "{error}");
+    assert!(error.contains("`use dup/b/util as ..`"), "{error}");
+    assert!(!error.contains("dup::b::util"), "{error}");
+
+    // Following the suggestion gives a program that checks and runs.
+    fs::write(
+        &main_path,
+        "module dup;\n\nuse dup/a/util;\nuse dup/b/util as b_util;\n\nfn main() {\n    print(util::f() + b_util::f());\n}\n",
+    )
+    .unwrap();
+    let cli = Cli::try_parse_from(["paco", "run", main_path.to_str().unwrap()]).unwrap();
+    let output = run(cli).unwrap_or_else(|error| panic!("`paco run` failed after following the suggestion: {error}"));
+    assert_eq!(output.stdout, "14\n");
+}

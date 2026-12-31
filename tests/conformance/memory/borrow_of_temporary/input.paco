@@ -1,0 +1,36 @@
+module main;
+
+// A value no variable owns is dropped at the end of its statement, so a borrow
+// of it can't be kept.
+
+use stdlib::string;
+const NUM: i64 = 41;
+struct S { name: string, n: i64 }
+struct H { r: &string }
+enum E { A(&string) }
+fn mk() -> S { S { name: "a" + "b", n: 1 } }
+fn f1() -> &string { &("a" + "b") }
+fn f2() -> H { H { r: &("c" + "d") } }
+fn f3() -> &i64 { &7 }
+fn f4() -> &i64 { &(3 + 4) }
+fn f5() -> &i64 { &NUM }
+fn f6() -> &string { &mk().name }
+fn f7(b: bool) -> &string { if b { &("a" + "b") } else { &"x" } }
+fn f8() -> Option<&string> { Some(&("a" + "b")) }
+fn f9(x: i64) -> &i64 { &(-x) }
+fn f10(x: i64) -> &bool { &(x == 1 && x != 2) }
+fn f11(x: i64) -> &f64 { &(x as f64) }
+fn main() {
+  let a = &("a" + "b");
+  let b = &(1 + 2);
+  let c = &mk().name;
+  let d = H { r: &("e" + "f") };
+  let e = Some(&("g" + "h"));
+  let (q, _) = (&("i" + "j"), 1);
+  let mut keep = &"0"; keep = &("x" + "y");
+  let g = E::A(&("k" + "l"));
+  let mut v: Vec<&string> = Vec::new(); v.push(&("m" + "n"));
+  let h = &7;
+  print(*a); print(*b); print(*c); print(*d.r); print(*keep); print(*q); print(*v[0]); print(*h);
+  match e { Some(s) => print(*s), None => {} } match g { E::A(s) => print(*s) }
+}

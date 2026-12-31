@@ -1,0 +1,19 @@
+module main;
+
+fn grows_under_a_borrow() {
+    let first = 5;
+    let mut xs: Vec<i64> = Vec::new();
+    xs.push(1);
+    let mut r = &first;
+    let mut step = || {
+        xs.push(9);
+        print(*r);
+        r = &xs[0];
+    };
+    step();
+    step();
+}
+
+fn main() {
+    grows_under_a_borrow();
+}

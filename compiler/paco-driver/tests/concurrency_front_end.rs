@@ -146,7 +146,7 @@ fn check_accepts_the_spec_channel_of_int_example() {
     let source = r#"
 fn main() {
     let (tx, rx) = channel<i64>(capacity: 8);
-    tx.send(1);
+    let _ = tx.send(1);
     tx.close();
     if let Ok(v) = rx.recv() {
         print(v)
@@ -188,7 +188,7 @@ struct Box { value: i64 }
 fn main() {
     let (tx, rx) = channel<Arc<Box>>(capacity: 1);
     let b: Box = Box { value: 1 };
-    tx.send(Arc::new(b));
+    let _ = tx.send(Arc::new(b));
 }
 "#;
     let file = write_temp_paco("channel_send_arc_ok", source);
@@ -308,7 +308,7 @@ enum Result<T, E> { Ok(T), Err(E) }
 fn produce(tx: Sender<i64>) {
     let mut i = 0;
     while i < 5 {
-        tx.send(i);
+        let _ = tx.send(i);
         i = i + 1
     }
     tx.close()
@@ -324,7 +324,7 @@ fn main() {
             Result::Err(e) => break
         }
     }
-    producer.join();
+    let _ = producer.join();
     print(sum)
 }
 "#;
@@ -341,9 +341,9 @@ fn run_select_prefers_a_ready_channel_over_default() {
     let source = r#"
 fn main() {
     let (tx, rx) = channel<i64>(capacity: 1);
-    tx.send(7);
+    let _ = tx.send(7);
     select {
-        v = rx.recv() => print(v),
+        v = rx.recv() => print(v.unwrap_or(0)),
         default => print(0),
     }
 }
@@ -362,7 +362,7 @@ fn run_select_runs_default_when_nothing_is_ready() {
 fn main() {
     let (tx, rx) = channel<i64>(capacity: 1);
     select {
-        v = rx.recv() => print(v),
+        v = rx.recv() => print(v.unwrap_or(0)),
         default => print(99),
     }
 }

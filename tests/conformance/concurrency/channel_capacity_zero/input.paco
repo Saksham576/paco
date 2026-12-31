@@ -1,0 +1,6 @@
+const NONE: i64 = 2;
+
+fn main() {
+    let (a, b) = channel<i64>(capacity: 0);
+    let (c, d) = channel<i64>(capacity: NONE - 2);
+}

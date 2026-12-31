@@ -1,5 +1,3 @@
-use std::{fs, path::PathBuf};
-
 use clap::Parser;
 use paco_driver::run;
 
@@ -105,18 +103,46 @@ fn an_explicit_llvm_backend_fails_in_a_paco_built_without_it() {
     assert!(!file.with_extension(std::env::consts::EXE_EXTENSION).exists());
 }
 
-/// `None` when the host has no system BLAS to link against (`PACO-E0803`):
-/// Linux CI installs it, macOS finds it in the SDK, Windows has none.
-fn build_and_run_against_system_blas(name: &str, conformance_case: &str) -> Option<String> {
-    let source = fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/conformance/stdlib")
-            .join(conformance_case)
-            .join("input.paco"),
-    )
-    .expect("conformance input should be readable");
-    let file = write_temp_paco(name, &source);
+/// Links the system's BLAS and passes it slices as pointers. A host without one
+/// (`PACO-E0803`) skips it: Linux CI installs it, macOS finds it in the SDK,
+/// Windows has none.
+#[test]
+fn build_links_a_system_library_and_passes_it_slices() {
+    let source = r#"
+#[link(name = "blas")]
+extern "C" {
+    fn cblas_dgemm(
+        order: i32, transa: i32, transb: i32,
+        m: i32, n: i32, k: i32,
+        alpha: float,
+        a: *const float, lda: i32,
+        b: *const float, ldb: i32,
+        beta: float,
+        c: *mut float, ldc: i32
+    );
+}
 
+fn main() {
+    let mut a: []float = slice_of_zeros<float>(4);
+    let mut b: []float = slice_of_zeros<float>(4);
+    for i in 0..4 {
+        a[i] = (i + 1) as float;
+        b[i] = (i + 5) as float;
+    }
+    let mut c: []float = slice_of_zeros<float>(4);
+    let (row_major, no_trans): (i32, i32) = (101, 111);
+    unsafe {
+        cblas_dgemm(
+            row_major, no_trans, no_trans, 2, 2, 2, 1.0,
+            slice_as_ptr(&a), 2, slice_as_ptr(&b), 2, 0.0, slice_as_mut_ptr(&mut c), 2
+        )
+    }
+    for i in 0..4 {
+        print(c[i]);
+    }
+}
+"#;
+    let file = write_temp_paco("system_blas", source);
     let build = std::process::Command::new(env!("CARGO_BIN_EXE_paco"))
         .arg("build")
         .arg(&file)
@@ -124,30 +150,16 @@ fn build_and_run_against_system_blas(name: &str, conformance_case: &str) -> Opti
         .expect("paco binary should run");
     if !build.status.success() {
         let stderr = String::from_utf8_lossy(&build.stderr);
-        if stderr.contains("PACO-E0803") {
-            eprintln!("skipping {name}: a linked library is missing on this host: {stderr}");
-            return None;
-        }
-        panic!("{stderr}");
+        assert!(stderr.contains("PACO-E0803"), "{stderr}");
+        eprintln!("skipping: this host has no BLAS: {stderr}");
+        return;
     }
 
-    let binary_path = file.with_extension(std::env::consts::EXE_EXTENSION);
-    let result = std::process::Command::new(&binary_path).output().expect("compiled binary should run");
+    let result = std::process::Command::new(file.with_extension(std::env::consts::EXE_EXTENSION))
+        .output()
+        .expect("compiled binary should run");
     assert!(result.status.success());
-
-    Some(String::from_utf8_lossy(&result.stdout).to_string())
-}
-
-#[test]
-fn build_links_std_blas_dgemm_against_the_system_blas() {
-    let Some(output) = build_and_run_against_system_blas("blas_dgemm", "blas_dgemm_2x2") else { return };
-    assert_eq!(output, "19\n22\n43\n50\n");
-}
-
-#[test]
-fn build_blas_matmul_of_math_matrices_matches_the_pure_paco_product() {
-    let Some(output) = build_and_run_against_system_blas("blas_matmul", "blas_matrix_matmul") else { return };
-    assert_eq!(output, "58\n58\n64\n64\n139\n139\n154\n154\n");
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "19\n22\n43\n50\n");
 }
 
 #[test]

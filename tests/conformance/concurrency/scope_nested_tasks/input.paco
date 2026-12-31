@@ -1,0 +1,27 @@
+use stdlib::time;
+
+fn numbers(n: i64) -> Vec<i64> {
+    (0..n).collect()
+}
+
+fn main() {
+    let words = numbers(2);
+    scope(|s| {
+        s.spawn(|| {
+            s.spawn(|| {
+                time::sleep(time::Duration::millis(10 as u64));
+                print(words.len())
+            });
+        });
+    });
+    print("both ended");
+    scope(|s| {
+        s.spawn(|| {
+            let mine = numbers(3);
+            scope(|t| {
+                t.spawn(|| print(mine.len()));
+            });
+            print("child ended")
+        });
+    });
+}

@@ -1,0 +1,6 @@
+error[PACO-E0601] input.paco:9:5: borrow of local `t` cannot outlive its owner
+  note at input.paco:10:1: `t` is dropped here
+error[PACO-E0601] input.paco:13:5: borrow of local `t` cannot outlive its owner
+  note at input.paco:14:1: `t` is dropped here
+error[PACO-E0601] input.paco:17:5: borrow of local `t` cannot outlive its owner
+  note at input.paco:18:1: `t` is dropped here

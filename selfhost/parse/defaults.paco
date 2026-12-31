@@ -50,6 +50,7 @@ fn default_block(decl: &ast::TraitDecl) -> Option<ast::MethodsBlock> {
         fns,
         consts: Vec::new(),
         assoc_types: Vec::new(),
+        attrs: Vec::new(),
         span
     };
     block.qualify_methods();

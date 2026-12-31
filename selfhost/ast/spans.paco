@@ -36,6 +36,8 @@ pub methods Expr {
             Expr::StructLiteral { span, .. } => *span,
             Expr::Borrow { span, .. } => *span,
             Expr::Tuple(_, span) => *span,
+            Expr::Array(_, span) => *span,
+            Expr::ArrayRepeat { span, .. } => *span,
         }
     }
 
@@ -73,6 +75,7 @@ pub methods Ty {
             Ty::Generic { span, .. } => *span,
             Ty::Tuple(_, span) => *span,
             Ty::Slice(_, span) => *span,
+            Ty::Array(_, span) => *span,
             Ty::Borrow { span, .. } => *span,
             Ty::RawPointer { span, .. } => *span,
             Ty::Dyn { span, .. } => *span,

@@ -1,0 +1,7 @@
+module task;
+
+/// Whether the scope that owns the running task has been cancelled. A task that
+/// computes for long without suspending asks this to end early.
+pub fn cancelled() -> bool {
+    rt_cancelled()
+}

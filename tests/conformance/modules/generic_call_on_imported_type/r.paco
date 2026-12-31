@@ -1,0 +1,16 @@
+module r;
+
+pub struct A {
+    pub n: i64,
+
+    pub fn clone(&self) -> A {
+        A { n: self.n }
+    }
+}
+
+pub fn twice(v: &Vec<A>) -> i64 {
+    let a = v.clone();
+    a.len() + a[0].n
+}
+
+pub fn here() -> bool { Some(A { n: 1 }).clone().is_some() }

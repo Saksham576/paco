@@ -1,0 +1,7 @@
+module shapes;
+
+#[derive(Display, Clone, Eq)]
+pub struct Square { pub side: i64 }
+
+#[derive(Display)]
+pub struct Point { pub z: i64 }

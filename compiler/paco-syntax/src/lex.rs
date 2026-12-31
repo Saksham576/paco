@@ -318,8 +318,27 @@ impl Lexer<'_, '_> {
             }
             self.check_no_trailing_separator(start);
         }
+        if self.at_exponent() {
+            kind = TokenKind::Float;
+            self.advance();
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.advance();
+            }
+            while matches!(self.peek(), Some(ch) if ch.is_ascii_digit() || ch == '_') {
+                self.advance();
+            }
+            self.check_no_trailing_separator(start);
+        }
 
         self.push(kind, start);
+    }
+
+    /// Whether an exponent (`e9`, `E+9`, `e-3`) comes next.
+    fn at_exponent(&self) -> bool {
+        let rest = &self.source[self.offset..];
+        rest.strip_prefix(['e', 'E']).is_some_and(|rest| {
+            rest.strip_prefix(['+', '-']).unwrap_or(rest).starts_with(|ch: char| ch.is_ascii_digit())
+        })
     }
 
     /// The digits of a `0x`/`0o`/`0b` literal, `self.offset` already past the

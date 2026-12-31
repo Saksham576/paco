@@ -1,0 +1,9 @@
+error[PACO-E0311] input.paco:7:36: unknown field `size` for `Header`
+error[PACO-E0311] input.paco:10:29: unknown field `width` for `Header`
+error[PACO-E0311] input.paco:11:27: unknown field `File` for `Kind`
+error[PACO-E0305] input.paco:12:11: offset_of expects 1 argument, found 0
+error[PACO-E0311] input.paco:13:11: `offset_of` takes the name of a field, as in `offset_of<Header>(len)`
+error[PACO-E0305] input.paco:14:11: size_of expects 0 arguments, found 1
+error[PACO-E0316] input.paco:15:11: `size_of` needs a type, as in `size_of<Header>()`
+error[PACO-E0316] input.paco:16:11: generic arity mismatch for `size_of`: expected 1, found 2
+error[PACO-E0306] input.paco:17:20: type is not supported yet: Missing

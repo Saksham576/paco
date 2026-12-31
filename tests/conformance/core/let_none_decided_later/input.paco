@@ -1,0 +1,39 @@
+module main;
+fn last(xs: &Vec<string>) -> Option<string> {
+    let mut found = None;
+    for x in xs { found = Some(x.clone()); }
+    found
+}
+fn early(c: bool) -> Option<i64> {
+    let r = None;
+    if c { return Some(1); }
+    r
+}
+fn main() {
+    let xs = vec_of();
+    print(last(&xs));
+    print(early(false));
+    let n = None;
+    print(first(n));
+    let mut v = Vec::new();
+    v.push(None);
+    v.push(Some(2));
+    print(v.len());
+    let mut c = None;
+    let mut set = || { c = Some(5); };
+    set();
+    print(c);
+    let mut r = Err("none yet");
+    r = Ok(3);
+    print(r);
+    let mut t = (None, 1);
+    t = (Some("a"), 2);
+    print(t);
+    let mut bad = None;
+    bad = Some(1);
+    bad = Some(2);
+    print(bad);
+}
+fn vec_of() -> Vec<string> { let mut v: Vec<string> = Vec::new(); v.push("p"); v.push("q"); v }
+
+fn first(x: Option<i64>) -> i64 { x.unwrap_or(4) }

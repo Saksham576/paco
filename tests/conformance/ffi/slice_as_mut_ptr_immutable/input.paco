@@ -1,0 +1,11 @@
+module main;
+
+fn bad_view(s: &[]u8) -> *mut u8 {
+    s.as_mut_ptr()
+}
+
+fn main() {
+    let b = string_to_bytes(&"x");
+    let _p = b.as_mut_ptr();
+    let _q = bad_view(&b);
+}

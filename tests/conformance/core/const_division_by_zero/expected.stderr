@@ -1,2 +1,1 @@
-panic at input.paco:1:21: division by zero
-   at main (input.paco:1:21)
+error[PACO-E0350] input.paco:1:21: comptime evaluation failed: division by zero

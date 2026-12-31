@@ -1,0 +1,30 @@
+error[PACO-E0604] input.paco:24:5: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:23:28: first borrow is here
+  note at input.paco:25:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0604] input.paco:30:12: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:29:28: first borrow is here
+  note at input.paco:31:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0607] input.paco:36:5: cannot assign to `n` while it is borrowed
+  note at input.paco:35:28: first borrow is here
+  note at input.paco:37:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0604] input.paco:42:5: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:41:33: first borrow is here
+  note at input.paco:43:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0604] input.paco:48:5: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:47:34: first borrow is here
+  note at input.paco:49:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0604] input.paco:55:5: cannot borrow `n` as shared because it is already borrowed by `guards`
+  note at input.paco:54:28: first borrow is here
+  note at input.paco:56:1: the `drop` of `guards` runs here and may use the borrow
+error[PACO-E0604] input.paco:62:26: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:60:32: first borrow is here
+  note at input.paco:62:29: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0604] input.paco:73:5: cannot borrow `n` as shared because it is already borrowed by `guard`
+  note at input.paco:69:28: first borrow is here
+  note at input.paco:74:1: the `drop` of `guard` runs here and may use the borrow
+error[PACO-E0606] input.paco:79:9: cannot move `s` while it is borrowed
+  note at input.paco:78:26: first borrow is here
+  note at input.paco:80:1: the `drop` of `look` runs here and may use the borrow
+error[PACO-E0602] input.paco:85:26: borrow of local `s` is stored in `looks`, which is dropped after it
+  note: the `drop` of `looks` may use the borrow, and locals are dropped last declared first; declare `s` before `looks`
+

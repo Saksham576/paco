@@ -1,0 +1,2 @@
+pub const LIMIT: i64 = 4;
+pub struct P { pub x: i64, pub const MAX: i64 = 8; }

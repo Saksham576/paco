@@ -1,0 +1,8 @@
+error[PACO-E0365] input.paco:3:4: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:6:11: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:7:15: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:8:12: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:9:17: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:10:15: a splice `#(..)` belongs inside a `quote`
+error[PACO-E0365] input.paco:11:24: a splice `#(..)` belongs inside a `quote`
+

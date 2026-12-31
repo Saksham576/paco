@@ -1,0 +1,30 @@
+error[PACO-E0384] input.paco:5:42: this argument is for the parameter `by`, not `b`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:7:15: this argument is for the parameter `a`, not `b`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:7:21: this argument is for the parameter `b`, not `a`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:8:18: this argument is for the parameter `b`, not `c`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:9:21: this argument is for the parameter `n`, not `m`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:10:17: this argument is for the parameter `more`, not `times`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:10:27: this argument is for the parameter `times`, not `more`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:12:19: this argument is for the parameter `by`, not `b`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:13:24: the value a method is called on has no name, found `p`
+  note: remove the name
+error[PACO-E0384] input.paco:14:11: this call has no parameter named `value`
+  note: built-in functions, enum variants and function values take their arguments by position only
+error[PACO-E0384] input.paco:15:33: this argument is for the parameter `capacity`, not `size`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:17:12: this argument is for the parameter `value`, not `item`
+  note: arguments go in the order of the parameters; a name does not move one
+error[PACO-E0384] input.paco:19:13: this call has no parameter named `x`
+  note: built-in functions, enum variants and function values take their arguments by position only
+error[PACO-E0384] input.paco:20:16: this call has no parameter named `v`
+  note: built-in functions, enum variants and function values take their arguments by position only
+error[PACO-E0305] input.paco:21:11: expected 2 arguments, found 1
+

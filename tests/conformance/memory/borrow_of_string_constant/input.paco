@@ -1,0 +1,25 @@
+module main;
+
+// A string literal lives as long as the program, and a borrow taken through
+// a call borrows what the call was given.
+
+use stdlib::string;
+const NAME: string = "konst";
+const NUM: i64 = 41;
+struct S { name: string, n: i64, tags: Vec<string>, fn tag(&self) -> &string { &self.tags[0] } }
+fn get(s: &S) -> &S { s }
+fn field(s: &S) -> &string { &get(s).name }
+fn method(s: &S) -> &string { &s.name }
+fn elem(s: &S) -> &string { &get(s).tags[0] }
+fn re(s: &S) -> &S { &*get(s) }
+fn re2(s: &S) -> &string { &(*get(s)).name }
+fn konst() -> &string { &NAME }
+fn lit() -> &string { &"lit" }
+fn arm(b: bool) -> &string { match b { true => &"t", false => &NAME } }
+fn main() {
+  let mut s = S { name: "nm" + "", n: 3, tags: Vec::new() }; s.tags.push("g" + "0");
+  print(*field(&s)); print(*method(&s)); print(*elem(&s)); print(re(&s).n); print(*re2(&s)); print(*konst()); print(*lit()); print(*arm(true)); print(*arm(false));
+  let a = &get(&s).name; let b = s.tag(); let c = &*get(&s); let d = &(s.n); let e = &"abc"; let f = &NAME;
+  print(*a); print(*b); print(c.n); print(*d); print(*e); print(*f);
+  print(*(&("in" + "line")));
+}

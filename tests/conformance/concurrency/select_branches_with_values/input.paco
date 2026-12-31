@@ -1,0 +1,55 @@
+use stdlib::time;
+
+struct Pair {
+    left: Receiver<string>,
+    right: Receiver<string>,
+}
+
+fn next(pair: &Pair, wait: time::Duration) -> Option<string> {
+    select {
+        v = pair.left.recv() => match v {
+            Ok(text) => Some("left " + text),
+            Err(_) => None,
+        },
+        v = pair.right.recv() => {
+            let text = v.unwrap_or("closed");
+            return Some("right " + text);
+        }
+        timeout(wait) => None,
+    }
+}
+
+fn describe(value: Option<string>) -> string {
+    match value {
+        Some(text) => text,
+        None => "nothing",
+    }
+}
+
+fn main() {
+    let (ltx, lrx) = channel<string>(capacity: 1);
+    let (rtx, rrx) = channel<string>(capacity: 1);
+    let pair = Pair { left: lrx, right: rrx };
+
+    let _ = ltx.send("one");
+    print(describe(next(&pair, time::Duration::seconds(10))));
+    let _ = rtx.send("two");
+    print(describe(next(&pair, time::Duration::seconds(10))));
+    print(describe(next(&pair, time::Duration::millis(0))));
+
+    // A ready channel wins over a limit that has already passed.
+    let mut values = 0;
+    for _ in 0..1000 {
+        let _ = ltx.send("again");
+        select {
+            _ = pair.left.recv() => values = values + 1,
+            timeout(time::Duration::millis(0)) => print("timeout"),
+        }
+    }
+    print(values);
+
+    // Only a limit.
+    select {
+        timeout(time::Duration::millis(1)) => print("rested"),
+    }
+}

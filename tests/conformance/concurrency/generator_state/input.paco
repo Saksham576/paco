@@ -1,0 +1,173 @@
+module main;
+
+// What a generator holds lives in it from one `next` to the following one,
+// and dies with it.
+
+use stdlib::string;
+
+struct Guard {
+    name: string,
+
+    fn drop(&mut self) {
+        print("drop " + self.name);
+    }
+}
+
+iter fn fibonacci() -> i64 {
+    let _g = Guard { name: "fibonacci" };
+    let mut a = 0;
+    let mut b = 1;
+    loop {
+        yield a;
+        let next = a + b;
+        a = b;
+        b = next;
+    }
+}
+
+iter fn two(first: string) -> string {
+    yield first;
+    yield "second".to_upper();
+}
+
+/// Keeps an iterator that borrows `text` across its `yield`s.
+iter fn words(text: &string) -> string {
+    let mut word = "";
+    for c in text.chars() {
+        if c != ' ' {
+            word = word + c.to_string();
+        } else if word.len() > 0 {
+            yield word;
+            word = "";
+        }
+    }
+    yield word;
+}
+
+/// Calls itself: each call has its own state.
+iter fn countdown(n: i64) -> i64 {
+    yield n;
+    if n > 0 {
+        for k in countdown(n - 1) {
+            yield k;
+        }
+    }
+}
+
+iter fn empty() -> i64 {
+    if false {
+        yield 1;
+    }
+}
+
+struct Tree {
+    value: i64,
+    children: Vec<Tree>,
+
+    /// A method, and the wide item type of a tuple.
+    iter fn walk(&self) -> (i64, i64) {
+        yield (self.value, self.children.len());
+        for child in &self.children {
+            for pair in child.walk() {
+                yield pair;
+            }
+        }
+    }
+}
+
+/// Owns values that move in and out across its `yield`s.
+iter fn batches(names: Vec<string>, size: i64) -> Vec<string> {
+    let mut batch: Vec<string> = Vec::new();
+    for name in names {
+        batch.push(name);
+        if batch.len() == size {
+            yield batch;
+            batch = Vec::new();
+        }
+    }
+    if batch.len() > 0 {
+        yield batch;
+    }
+}
+
+fn leaf(value: i64) -> Tree {
+    Tree { value: value, children: Vec::new() }
+}
+
+fn three() -> Vec<string> {
+    let mut names: Vec<string> = Vec::new();
+    names.push("a" + "1");
+    names.push("b" + "2");
+    names.push("c" + "3");
+    names
+}
+
+struct Holder {
+    numbers: Generator<i64>,
+}
+
+fn make(from: i64) -> Generator<i64> {
+    countdown(from)
+}
+
+fn show(item: Option<string>) {
+    match item {
+        Some(text) => print(text),
+        None => print("none"),
+    }
+}
+
+fn first_five() {
+    let mut it = fibonacci();
+    let mut n = 0;
+    while n < 5 {
+        match it.next() {
+            Some(v) => print(v),
+            None => {}
+        }
+        n += 1;
+    }
+}
+
+fn main() {
+    first_five();
+
+    let mut pair = two("first" + "!");
+    show(pair.next());
+    show(pair.next());
+    show(pair.next());
+    show(pair.next());
+
+    let text = "the  quick fox".to_upper();
+    for word in words(&text) {
+        print(word);
+    }
+
+    print(countdown(4).collect<Vec<i64>>());
+    print(empty().count());
+
+    let mut tree = leaf(1);
+    let mut right = leaf(3);
+    right.children.push(leaf(4));
+    tree.children.push(leaf(2));
+    tree.children.push(right);
+    for (value, children) in tree.walk() {
+        print(value * 10 + children);
+    }
+
+    for batch in batches(three(), 2) {
+        print(batch);
+    }
+
+    let mut holder = Holder { numbers: make(2) };
+    print(holder.numbers.next());
+    let mut boxed: Vec<Generator<i64>> = Vec::new();
+    boxed.push(make(1));
+    boxed.push(make(7));
+    print(boxed[1].next());
+    print(holder.numbers.next());
+
+    let _unstarted = two("never" + " read");
+    let mut started = batches(three(), 1);
+    print(started.next());
+}

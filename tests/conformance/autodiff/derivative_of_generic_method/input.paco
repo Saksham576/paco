@@ -18,7 +18,7 @@ struct Box<T: Numeric + Add> {
     }
 }
 
-struct GetPullback<T> {
+struct GetPullback<T: Numeric + Add> {
     type Seed = T;
     type Gradients = Box<T>;
 

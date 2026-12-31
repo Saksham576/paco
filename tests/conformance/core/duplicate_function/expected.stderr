@@ -1,0 +1,5 @@
+error[PACO-E0317] input.paco:4:1: duplicate function `f`
+  note at input.paco:3:1: the first one is declared here
+error[PACO-E0317] input.paco:5:1: duplicate name `limit`: it is already a constant
+  note at input.paco:1:1: the first one is declared here
+

@@ -1,0 +1,41 @@
+// `return`, `break`, `continue` and `panic(..)` go where a value of any type
+// is expected: the program never gets to use the value.
+struct S { name: string, n: i64 }
+
+fn join(a: string, b: string, n: i64) -> string { a + b + n.to_string() }
+
+fn early(s: string, stop: i64) -> i64 {
+    let owned = s + "!";
+    if stop == 0 { let n: i64 = return 10; print(n); }
+    if stop == 1 { let t = S { name: owned.clone(), n: return 11 }; print(t.n); }
+    if stop == 2 { print(join(owned.clone(), return 12, 1)); }
+    let mut text = owned.clone();
+    if stop == 3 { text = return 13; }
+    let mut list: Vec<string> = Vec::new();
+    list.push(text);
+    if stop == 4 { list.push(return 14); }
+    let (kept, five): (string, i64) = (owned, if stop == 5 { return 15 } else { 5 });
+    if stop == 6 { let held: Option<string> = Some(return 16); print(held.is_some()); }
+    if stop == 7 { let add = |x: i64| x + 1; print(add(return 17)); }
+    if stop == 8 { print(return 18); }
+    if stop == 9 { let r = &(return 19); print(1); }
+    print(kept);
+    five + list.len()
+}
+
+fn main() {
+    let mut stop = 0;
+    while stop < 11 {
+        print(early("s" + stop.to_string(), stop));
+        stop += 1;
+    }
+    let mut i = 0;
+    while true {
+        i += 1;
+        if i == 2 { let skipped: string = continue; print(skipped); }
+        if i == 4 { let last: Vec<i64> = break; print(last.len()); }
+        print(i);
+    }
+    let code: i64 = if i == 4 { 0 } else { panic("not reached") };
+    print(code);
+}

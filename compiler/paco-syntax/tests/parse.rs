@@ -1648,3 +1648,146 @@ fn parser_rejects_pub_in_a_qualified_block() {
 
     assert!(reporter.diagnostics().iter().any(|diagnostic| diagnostic.code() == "PACO-E0110"));
 }
+
+#[test]
+fn a_struct_literal_in_a_header_parses_inside_any_brackets() {
+    let headers = [
+        "if f(S { n: 1 }) == 1 {}",
+        "if v.has(1, S { n: 1 }) {}",
+        "if T::f(S { n: 1 }) {}",
+        "if v[S { n: 1 }.n] {}",
+        "if (S { n: 1 }) == s {}",
+        "if { S { n: 1 } } == s {}",
+        "if v.any(|x| x == S { n: 1 }) {}",
+        "while f(E::V { n: 1 }) {}",
+        "while let Some(x) = f(S { n: 1 }) {}",
+        "for x in f(S { n: 1 }) {}",
+        "match (S { n: 1 }) { s => {} }",
+        "match (S { n: 1 }, 2) { s => {} }",
+        "match match s { _ => S { n: 1 } } { s => {} }",
+        "match s { a if a == S { n: 1 } => {}, _ => {} }",
+        "if select { x = S { n: 1 }.rx.recv() => S { n: 1 }, default => S { n: 2 } } == s {}",
+    ];
+    for header in headers {
+        let source = format!("fn main() {{ {header} }}");
+        let mut reporter = Reporter::new();
+        let tokens = lex(&source, paco_span::FileId::ROOT, &mut reporter);
+        let parsed = parse_module(&tokens, &mut reporter);
+        assert!(parsed.is_ok() && !reporter.has_errors(), "`{header}`: {:?}", reporter.diagnostics());
+    }
+}
+
+#[test]
+fn a_brace_after_a_name_in_a_header_opens_the_body() {
+    for source in ["fn main() { if (a) == b { c } }", "fn main() { match f(S { n: 1 }) + s { s => {} } }"] {
+        let mut reporter = Reporter::new();
+        let tokens = lex(source, paco_span::FileId::ROOT, &mut reporter);
+        assert!(parse_module(&tokens, &mut reporter).is_ok() && !reporter.has_errors(), "{source}");
+    }
+    let mut reporter = Reporter::new();
+    let tokens = lex("fn main() { if s == S { n: 1 } { } }", paco_span::FileId::ROOT, &mut reporter);
+    assert!(parse_module(&tokens, &mut reporter).is_err() || reporter.has_errors());
+}
+
+/// What parsing `main`'s body reports, on a stack that holds a deep tree in an
+/// unoptimised build.
+fn codes_of_body(body: &str) -> Vec<String> {
+    let source = format!("fn main() {{ {body} }}");
+    let parse = move || {
+        let mut reporter = Reporter::new();
+        let tokens = lex(&source, paco_span::FileId::ROOT, &mut reporter);
+        let _ = parse_module(&tokens, &mut reporter);
+        reporter.diagnostics().iter().map(|diagnostic| diagnostic.code().to_string()).collect()
+    };
+    let thread = std::thread::Builder::new().stack_size(256 << 20).spawn(parse).expect("a thread");
+    thread.join().expect("the parser returns")
+}
+
+#[test]
+fn nesting_has_a_limit_in_every_construct() {
+    let wrap = |open: &str, close: &str, count: usize| format!("{}1{}", open.repeat(count), close.repeat(count));
+    for (open, close) in [
+        ("(", ")"),
+        ("f(", ")"),
+        ("v[", "]"),
+        ("{", "}"),
+        ("S { n: ", "}"),
+        ("if true {", "}"),
+        ("match 1 { _ => ", "}"),
+        ("-", ""),
+        ("& ", ""),
+        ("return ", ""),
+        ("|x| ", ""),
+        ("x = ", ""),
+        ("x += ", ""),
+    ] {
+        assert_eq!(codes_of_body(&wrap(open, close, 100)), Vec::<String>::new(), "{open}");
+        assert_eq!(codes_of_body(&wrap(open, close, 20_000)), ["PACO-E0117"], "{open}");
+    }
+    for (open, close) in [("& ", ""), ("[]", ""), ("Vec<", ">"), ("(", ")"), ("fn(", ")")] {
+        let (few, many) = (open.repeat(100), open.repeat(20_000));
+        assert_eq!(
+            codes_of_body(&format!("let x: {few}i64{} = y;", close.repeat(100))),
+            Vec::<String>::new(),
+            "{open}"
+        );
+        assert_eq!(codes_of_body(&format!("let x: {many}i64{} = y;", close.repeat(20_000))), ["PACO-E0117"], "{open}");
+    }
+    for (open, close) in [("& ", ""), ("(", ")"), ("Some(", ")"), ("S { n: ", " }"), ("a @ ", "")] {
+        let pattern = format!("{}a{}", open.repeat(20_000), close.repeat(20_000));
+        assert_eq!(codes_of_body(&format!("match x {{ {pattern} => 1 }}")), ["PACO-E0117"], "{open}");
+    }
+}
+
+#[test]
+fn a_chain_has_a_limit_and_siblings_do_not_add_up() {
+    for link in [" + 1", " && x", ".f()", ".n", "?", "[0]", "(1)", " as i64", " << 1", " else if x {}"] {
+        let head = if link.starts_with(" else") { "if x {}" } else { "x" };
+        assert_eq!(codes_of_body(&format!("{head}{}", link.repeat(1000))), Vec::<String>::new(), "{link}");
+        assert_eq!(codes_of_body(&format!("{head}{}", link.repeat(20_000))), ["PACO-E0117"], "{link}");
+    }
+    for statement in ["x = f(1 + 2 + 3, 4 + 5);", "let y = x + 1;", "x.f();", "if x > 1 {}", "[x + 1, y.n];"] {
+        assert_eq!(codes_of_body(&statement.repeat(5000)), Vec::<String>::new(), "{statement}");
+    }
+    assert_eq!(codes_of_body(&format!("[{}]", "f(1), ".repeat(5000))), Vec::<String>::new());
+}
+
+/// The diagnostics of `source`, each as its code and the text it points at.
+fn codes(source: &str) -> Vec<String> {
+    let mut reporter = Reporter::new();
+    let tokens = lex(source, paco_span::FileId::ROOT, &mut reporter);
+    let _ = parse_module(&tokens, &mut reporter);
+    let at = |span: paco_span::Span| &source[span.start()..span.end()];
+    reporter.diagnostics().iter().map(|d| format!("{} {}", d.code(), at(d.primary().span))).collect()
+}
+
+#[test]
+fn a_splice_belongs_inside_a_quote() {
+    for source in [
+        "fn #(n)() {}",
+        "fn f() { #(n) }",
+        "fn f() { a.#(n) }",
+        "fn f() { T::#(n)() }",
+        "fn f(x: #(n)) {}",
+        "fn f() { S { #(n) } }",
+        "fn f() { match a { #(n) => 1 } }",
+    ] {
+        assert_eq!(codes(source), ["PACO-E0365 #(n)"], "{source}");
+    }
+    assert_eq!(codes("fn f() { quote { #(#(n)) } }"), ["PACO-E0365 #(n)"]);
+    assert!(codes("fn f() { quote { #(g(quote { #(n) })) } }").is_empty());
+}
+
+#[test]
+fn every_list_takes_a_trailing_comma() {
+    for source in [
+        "struct S<T,> { a: T, }",
+        "enum E { A(i64, i64,), B { x: i64, }, }",
+        "fn f(a: (i64, i64,), b: Map<i64, i64,>, c: fn(i64,) -> i64,) {}",
+        "fn f() { S { a: 1, }; }",
+        "fn f() { let (a, b,) = (1, 2,); S { a, }; h<i64,>(1,); }",
+        "fn f() { match e { E::A(a, b,) => a, E::B { x, } => x, } }",
+    ] {
+        assert!(codes(source).is_empty(), "{source}: {:?}", codes(source));
+    }
+}

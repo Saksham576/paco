@@ -33,6 +33,14 @@ fn new_creates_a_project_that_paco_run_runs() {
     let ran = paco(&project, &cache, &["run"]);
     assert!(ran.status.success(), "{}", text(&ran.stderr));
     assert_eq!(text(&ran.stdout), "Hello, world!\n");
+    for args in [&["check", "main.paco"][..], &["test"]] {
+        let output = paco(&project, &cache, args);
+        assert!(output.status.success(), "{args:?}: {}", text(&output.stderr));
+    }
+
+    let agents = fs::read_to_string(project.join("AGENTS.md")).expect("paco new should write AGENTS.md");
+    assert!(agents.contains("paco guide"), "{agents}");
+    assert!(agents.lines().count() <= 40, "AGENTS.md should stay short: {} lines", agents.lines().count());
 }
 
 #[test]
@@ -47,6 +55,7 @@ fn new_refuses_a_directory_that_already_exists() {
     assert!(text(&output.stderr).contains("`hello` already exists"), "{}", text(&output.stderr));
     assert_eq!(fs::read_to_string(existing.join("main.paco")).unwrap(), "mine\n");
     assert!(!existing.join("paco.mod").exists());
+    assert!(!existing.join("AGENTS.md").exists());
 }
 
 #[test]
@@ -67,6 +76,8 @@ fn mod_init_writes_a_manifest_mod_tidy_accepts() {
     let init = paco(root.path(), &cache, &["mod", "init", "example.com/team/hello"]);
     assert!(init.status.success(), "{}", text(&init.stderr));
     assert_eq!(fs::read_to_string(root.path().join("paco.mod")).unwrap(), "module = \"example.com/team/hello\"\n");
+
+    assert!(!root.path().join("AGENTS.md").exists(), "only `paco new` writes an AGENTS.md");
 
     let tidy = paco(root.path(), &cache, &["mod", "tidy"]);
     assert!(tidy.status.success(), "{}", text(&tidy.stderr));

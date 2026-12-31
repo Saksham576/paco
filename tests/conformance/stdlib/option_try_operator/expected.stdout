@@ -1,0 +1,17 @@
+Some(2)
+None
+true
+bia
+drop caio
+drop held
+Some(caio)
+drop held
+None
+Some(40)
+None
+None
+Ok(5)
+Err(missing)
+end
+drop ana
+drop bia

@@ -1,0 +1,22 @@
+fn names() -> Vec<string> { Vec::new() }
+
+fn collected() -> Vec<&string> {
+    let mut all: Vec<&string> = Vec::new();
+    for name in names().iter() { all.push(name); }
+    all
+}
+
+fn returned() -> &string {
+    for name in names().iter() { return name; }
+    &"none"
+}
+
+fn main() {
+    let mut last = &"none";
+    for name in names().iter() { last = name; }
+    print(last);
+    print(collected().len());
+    print(returned());
+    let kept = names().iter();
+    for name in kept { print(name); }
+}

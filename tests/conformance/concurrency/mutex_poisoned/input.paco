@@ -1,0 +1,23 @@
+module main;
+
+fn bad(m: Arc<Mutex<i64>>) {
+    m.get().update(|v| {
+        *v += 1;
+        panic("boom");
+    });
+}
+
+fn main() {
+    let m = Arc::new(Mutex::new(0));
+    let h = spawn bad(m.clone());
+    match h.join() {
+        Ok(_) => print("ok"),
+        Err(_) => {
+            if m.get().is_poisoned() {
+                print("poisoned")
+            }
+        }
+    }
+    m.get().set(5);
+    print(m.get().read(|v| *v));
+}

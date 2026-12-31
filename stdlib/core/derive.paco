@@ -51,11 +51,11 @@ pub comptime fn derive_display(t: type) -> Code {
                 };
                 let bind = Code::ident(string_concat(&"a_", &f.name));
                 first = false;
-                acc = quote { string_concat(&string_concat(&#(acc), &#(label)), &#(bind).display()) }
+                acc = quote { #(acc) + #(label) + #(bind).display() }
             }
             if !first {
                 let close = if v.named { " }" } else { ")" };
-                acc = quote { string_concat(&#(acc), &#(close)) };
+                acc = quote { #(acc) + #(close) };
             }
             arms.push(quote { #(pattern) => #(acc) });
         }
@@ -70,10 +70,10 @@ pub comptime fn derive_display(t: type) -> Code {
                 string_concat(&", ", &string_concat(&field.name, &": "))
             };
             first = false;
-            acc = quote { string_concat(&string_concat(&#(acc), &#(label)), &self.#(field.name).display()) }
+            acc = quote { #(acc) + #(label) + self.#(field.name).display() }
         }
         let suffix = if first { " {  }" } else { " }" };
-        acc = quote { string_concat(&#(acc), &#(suffix)) };
+        acc = quote { #(acc) + #(suffix) };
         quote {
             methods #(t) {
                 pub fn display(&self) -> string {

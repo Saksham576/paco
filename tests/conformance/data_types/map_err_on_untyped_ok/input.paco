@@ -1,0 +1,3 @@
+fn main() {
+    let _: Result<f64, string> = Ok(42.0).map_err(|e: string| e);
+}

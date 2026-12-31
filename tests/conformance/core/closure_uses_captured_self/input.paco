@@ -1,0 +1,140 @@
+module main;
+
+#[derive(Eq)]
+struct Point {
+    x: i64,
+}
+
+enum Step {
+    At(i64),
+    Done,
+
+    fn value(&self) -> i64 {
+        let read = || match self {
+            Step::At(n) => *n,
+            Step::Done => 0,
+        };
+        read()
+    }
+}
+
+struct Counter {
+    n: i64,
+    seen: Vec<i64>,
+    last: Option<i64>,
+    point: Point,
+    boxed: Box<Point>,
+
+    fn new() -> Counter {
+        Counter { n: 1, seen: Vec::new(), last: None, point: Point { x: 1 }, boxed: Box::new(Point { x: 1 }) }
+    }
+
+    fn inc(&mut self, x: i64) {
+        self.n += x;
+    }
+
+    fn add(&mut self) {
+        self.n += 100;
+        each(|x| self.n += x);
+        self.n += 1000;
+        self.seen.push(7);
+    }
+
+    fn change_every_field(&mut self) {
+        each(|x| {
+            self.inc(x);
+            self.seen.push(x);
+            self.point.x += x;
+            self.boxed.x += x;
+            match &mut self.last {
+                Some(n) => *n += x,
+                None => {
+                    self.last = Some(x);
+                }
+            }
+        });
+    }
+
+    fn nested(&mut self) {
+        each(|x| each(|y| self.n += x * y));
+    }
+
+    fn replace(&mut self) {
+        each(|x| self.seen = Vec::new());
+    }
+
+    fn show(&self) {
+        each(|x| print(self.n + x));
+        let same = |p: &Point| self.point == *p;
+        print(same(&Point { x: 6 }));
+        let count = || {
+            let mut sum = 0;
+            for x in &self.seen {
+                sum += *x;
+            }
+            sum
+        };
+        print(count());
+        print(self.last);
+        print(self.boxed.x);
+    }
+}
+
+fn each(f: fn(i64)) {
+    f(2);
+    f(3);
+}
+
+fn change(c: &mut Counter) {
+    c.n += 1;
+    each(|x| c.n += x);
+    c.n += 1;
+    c.seen.push(1);
+    print(c.seen.len());
+}
+
+fn step(s: &mut Step) {
+    let grow = || match s {
+        Step::At(n) => *n += 5,
+        Step::Done => {}
+    };
+    grow();
+    match s {
+        Step::At(n) => *n += 1,
+        Step::Done => {}
+    }
+}
+
+fn fill(items: &mut []i64) {
+    each(|x| items[x] = x);
+    items[0] = 9;
+    print(items[0] + items[2] + items[3]);
+    print(items.len());
+}
+
+comptime fn at_compile_time() -> i64 {
+    let mut c = Counter::new();
+    c.add();
+    c.change_every_field();
+    c.n
+}
+
+fn main() {
+    let mut c = Counter::new();
+    c.add();
+    print(c.n);
+    c.change_every_field();
+    c.show();
+    c.nested();
+    print(c.n);
+    c.replace();
+    print(c.seen.len());
+    change(&mut c);
+    print(c.n);
+    let mut s = Step::At(1);
+    step(&mut s);
+    print(s.value());
+    let mut items = slice_of_zeros<i64>(4);
+    fill(&mut items);
+    print(comptime { at_compile_time() });
+}

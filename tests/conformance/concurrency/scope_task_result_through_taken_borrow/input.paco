@@ -1,0 +1,23 @@
+fn view(numbers: &mut Vec<i64>) -> &Vec<i64> {
+    &*numbers
+}
+
+fn main() {
+    let empty: Vec<i64> = Vec::new();
+    let mut kept = &empty;
+    {
+        let mut numbers: Vec<i64> = Vec::new();
+        scope(|s| {
+            let taken = &mut numbers;
+            let task = s.spawn(move || {
+                let mut views = Vec::new();
+                views.push(view(taken));
+                views[0]
+            });
+            if let Ok(numbers) = task.join() {
+                kept = numbers;
+            }
+        });
+    }
+    print(kept.len());
+}

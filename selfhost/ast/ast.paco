@@ -14,6 +14,12 @@ pub const RANGE_TYPE: string = "Range";
 
 pub const RANGE_INCLUSIVE_TYPE: string = "RangeInclusive";
 
+/// Begins the name of the iterator that a `for` loop steps through.
+pub const FOR_CURSOR_PREFIX: string = "$paco_for_iter_";
+
+/// The prelude function whose argument is the bare name of a field.
+pub const OFFSET_OF: string = "offset_of";
+
 /// Inside a `quote` template, a name that is spliced rather than written.
 /// A struct-literal field named this holds `(#(name), value)` as an
 /// `Expr::Tuple`; an `Expr::AssociatedCall` whose `function` is this takes
@@ -32,17 +38,28 @@ pub const SPLICED_LIST: string = "#..";
 /// value is the variant's name: a string literal, or the `Expr::Splice`.
 pub const SPLICED_VARIANT: string = "#::";
 
+#[derive(Clone)]
 pub struct Module {
     pub name: Option<ModuleDecl>,
     pub items: Vec<Item>,
     pub span: span::Span,
 }
 
+/// The name in front of a call's argument `index`, as in `f(capacity: 8)`.
+#[derive(Clone)]
+pub struct ArgName {
+    pub index: i64,
+    pub name: string,
+    pub span: span::Span,
+}
+
+#[derive(Clone)]
 pub struct ModuleDecl {
     pub name: string,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub enum Item {
     Fn(FnDecl),
     Struct(StructDecl),
@@ -61,6 +78,7 @@ pub enum Item {
 /// starts with `name:` or `#(name):`, and as an expression otherwise. An
 /// arm or a field is only ever spliced into a list (`match e { #(arms) }`,
 /// `T { #(fields) }`).
+#[derive(Clone)]
 pub enum QuoteBody {
     Item(Item),
     Expr(Expr),
@@ -75,12 +93,14 @@ pub enum QuoteBody {
 /// zero args, e.g. `#[test]`, parses to `Some(vec![])` — distinct from no
 /// parens — but this AST collapses both to an empty `args`, since no
 /// current consumer needs to tell them apart).
+#[derive(Clone)]
 pub struct Attribute {
     pub name: string,
     pub args: Vec<AttributeArg>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub enum AttributeArg {
     Literal(Literal, span::Span),
     Path(Vec<string>, span::Span),
@@ -89,8 +109,11 @@ pub enum AttributeArg {
     Assign(string, Vec<string>, span::Span),
     /// `key = literal`, as in `#[link(name = "m")]`.
     AssignLiteral(string, Literal, span::Span),
+    /// `name(args)`, as in `#[repr(align(64))]`.
+    Call(string, Vec<AttributeArg>, span::Span),
 }
 
+#[derive(Clone)]
 pub struct ExternBlock {
     pub abi: string,
     pub functions: Vec<FnSignature>,
@@ -100,14 +123,17 @@ pub struct ExternBlock {
 
 /// `const NAME: Type = Expr` (RFC 0008, constants). `ty` is mandatory — unlike
 /// `LetStmt.ty`, a `const`'s type is never inferred.
+#[derive(Clone)]
 pub struct ConstDecl {
     pub name: string,
     pub ty: Ty,
     pub value: Expr,
     pub is_pub: bool,
+    pub attrs: Vec<Attribute>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct FnDecl {
     pub name: string,
     pub name_splice: Option<Box<Expr>>,
@@ -124,6 +150,7 @@ pub struct FnDecl {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct GenericParam {
     pub name: string,
     pub kind: GenericParamKind,
@@ -145,6 +172,7 @@ pub struct GenericParam {
     }
 }
 
+#[derive(Clone)]
 pub enum GenericParamKind {
     Type,
     Lifetime,
@@ -156,12 +184,14 @@ pub enum GenericParamKind {
     Projection,
 }
 
+#[derive(Clone)]
 pub struct Param {
     pub pattern: Pat,
     pub ty: Ty,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct StructDecl {
     pub name: string,
     pub generics: Vec<GenericParam>,
@@ -171,10 +201,13 @@ pub struct StructDecl {
     /// `type Name = Ty;` members, e.g. `Differentiable`'s `Tangent`.
     pub assoc_types: Vec<AssocTypeDecl>,
     pub is_pub: bool,
+    /// Declared with `union`: every field is at offset 0.
+    pub is_union: bool,
     pub attrs: Vec<Attribute>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct FieldDecl {
     pub name: string,
     pub ty: Ty,
@@ -183,6 +216,7 @@ pub struct FieldDecl {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct EnumDecl {
     pub name: string,
     pub generics: Vec<GenericParam>,
@@ -195,6 +229,7 @@ pub struct EnumDecl {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct EnumVariant {
     pub name: string,
     pub fields: VariantFields,
@@ -204,12 +239,14 @@ pub struct EnumVariant {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub enum VariantFields {
     Unit,
     Tuple(Vec<Ty>),
     Struct(Vec<FieldDecl>),
 }
 
+#[derive(Clone)]
 pub struct TraitDecl {
     pub name: string,
     pub generics: Vec<GenericParam>,
@@ -221,6 +258,7 @@ pub struct TraitDecl {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct FnSignature {
     pub name: string,
     pub generics: Vec<GenericParam>,
@@ -231,12 +269,14 @@ pub struct FnSignature {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct AssocTypeDecl {
     pub name: string,
     pub default: Option<Ty>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct MethodsBlock {
     pub generics: Vec<GenericParam>,
     pub target: Ty,
@@ -248,6 +288,7 @@ pub struct MethodsBlock {
     pub consts: Vec<ConstDecl>,
     /// `type Name = Ty;` members, which only a qualified block may have.
     pub assoc_types: Vec<AssocTypeDecl>,
+    pub attrs: Vec<Attribute>,
     pub span: span::Span,
 }
 
@@ -256,12 +297,13 @@ pub struct MethodsBlock {
 /// flatten to the same `Vec<String>`, so this is the only way downstream
 /// code (e.g. `git-module-fetch`'s dependency resolution) can tell them
 /// apart once parsing is done.
-#[derive(Copy)]
+#[derive(Copy, Clone)]
 pub enum UsePathKind {
     Plain,
     Domain,
 }
 
+#[derive(Clone)]
 pub struct UseDecl {
     pub path: Vec<string>,
     pub alias: Option<string>,
@@ -269,18 +311,21 @@ pub struct UseDecl {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub tail: Option<Box<Expr>>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub enum Stmt {
     Let(LetStmt),
     Expr(Expr),
     Item(Item),
 }
 
+#[derive(Clone)]
 pub struct LetStmt {
     pub mutable: bool,
     pub pattern: Pat,
@@ -289,6 +334,7 @@ pub struct LetStmt {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub enum Expr {
     Literal(Literal, span::Span),
     Ident(string, span::Span),
@@ -318,19 +364,28 @@ pub enum Expr {
         callee: Box<Expr>,
         type_args: Vec<Ty>,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
         span: span::Span
     },
     MethodCall {
         receiver: Box<Expr>,
         method: string,
+        // Where `method` is written.
+        name_span: span::Span,
         type_args: Vec<Ty>,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
         span: span::Span
     },
     AssociatedCall {
         ty: Ty,
         function: string,
+        // Where `function` is written.
+        name_span: span::Span,
         args: Vec<Expr>,
+        names: Vec<ArgName>,
+        // False for the path `T::name`: a unit variant or a constant.
+        called: bool,
         span: span::Span
     },
     Binary {
@@ -422,8 +477,17 @@ pub enum Expr {
     },
     /// `(a, b)`; `()` is the unit value.
     Tuple(Vec<Expr>, span::Span),
+    /// `[a, b, c]`
+    Array(Vec<Expr>, span::Span),
+    /// `[value; len]`, whose length is written like that of a `[T; N]`.
+    ArrayRepeat {
+        value: Box<Expr>,
+        len: Box<Ty>,
+        span: span::Span
+    },
 }
 
+#[derive(Clone)]
 pub struct MatchArm {
     pub pattern: Pat,
     pub guard: Option<Expr>,
@@ -431,18 +495,36 @@ pub struct MatchArm {
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct ClosureParam {
     pub pattern: Pat,
     pub ty: Option<Ty>,
     pub span: span::Span,
 }
 
+#[derive(Clone)]
 pub struct SelectArm {
+    /// A name or `_`; `None` when the arm has no `=`.
+    pub binding: Option<Pat>,
     pub operation: Expr,
     pub body: Block,
     pub span: span::Span,
+
+    /// The limit of an arm that waits for `timeout(limit)`, which is part of
+    /// the `select` syntax and not a call.
+    pub fn timeout(&self) -> Option<&Expr> {
+        if let Expr::Call { callee, args, .. } = &self.operation {
+            if let Expr::Ident(name, _) = &**callee {
+                if self.binding.is_none() && *name == "timeout" && args.len() == 1 {
+                    return Some(&args[0]);
+                }
+            }
+        }
+        None
+    }
 }
 
+#[derive(Clone)]
 pub enum Literal {
     /// Wide enough for every `u64` and for the magnitude of `i64::MIN`; the
     /// type checker decides whether the value fits the type it gets.
@@ -453,7 +535,7 @@ pub enum Literal {
     Char(char),
 }
 
-#[derive(Copy)]
+#[derive(Copy, Clone)]
 pub enum BinaryOp {
     Add,
     Sub,
@@ -475,7 +557,7 @@ pub enum BinaryOp {
     Shr,
 }
 
-#[derive(Copy)]
+#[derive(Copy, Clone)]
 pub enum UnaryOp {
     Not,
     Neg,
@@ -483,6 +565,7 @@ pub enum UnaryOp {
     BitNot,
 }
 
+#[derive(Clone)]
 pub enum Pat {
     Ident(string, span::Span),
     Wildcard(span::Span),
@@ -523,6 +606,7 @@ pub enum Pat {
     Splice(Box<Expr>, span::Span),
 }
 
+#[derive(Clone)]
 pub enum Ty {
     Path(Vec<string>, span::Span),
     Generic {
@@ -532,6 +616,8 @@ pub enum Ty {
     },
     Tuple(Vec<Ty>, span::Span),
     Slice(Box<Ty>, span::Span),
+    /// `[T; N]`: the element type, then the length as a const generic argument.
+    Array(Vec<Ty>, span::Span),
     Borrow {
         mutable: bool,
         lifetime: Option<string>,
@@ -545,6 +631,7 @@ pub enum Ty {
     },
     Dyn {
         trait_path: Vec<string>,
+        args: Vec<Ty>,
         span: span::Span
     },
     Fn {

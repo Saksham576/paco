@@ -1,0 +1,39 @@
+use stdlib::io;
+use stdlib::net;
+
+fn answer_in_plain_text(listener: net::Listener) {
+    let stream = listener.accept().unwrap();
+    let _ = stream.read(4096);
+    let _ = stream.write_string(&"HTTP/1.1 400 Bad Request\r\n\r\n");
+}
+
+fn main() {
+    let listener = net::listen_on(&"127.0.0.1", 0).unwrap();
+    let port = listener.port();
+    let server = spawn answer_in_plain_text(listener);
+    let stream = net::connect(&"127.0.0.1", port).unwrap();
+    match stream.start_tls(&"localhost") {
+        Ok(_) => print("started"),
+        Err(error) => match error.kind {
+            io::ErrorKind::InvalidData => print(error.message),
+            _ => print("wrong kind: " + error.message),
+        },
+    }
+    server.join().unwrap();
+    // The failure closed the connection: nothing goes out in the clear.
+    match stream.write_string(&"secret") {
+        Ok(_) => print("written"),
+        Err(error) => print(error.message),
+    }
+
+    let listener = net::listen_on(&"127.0.0.1", 0).unwrap();
+    let stream = net::connect(&"127.0.0.1", listener.port()).unwrap();
+    match stream.start_tls(&"not a name") {
+        Ok(_) => print("started"),
+        Err(error) => print(error.message),
+    }
+    match net::listen_on(&"localhost", 0) {
+        Ok(_) => print("listening"),
+        Err(error) => print(error.message),
+    }
+}

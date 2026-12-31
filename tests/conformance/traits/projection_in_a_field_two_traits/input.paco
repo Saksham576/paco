@@ -1,0 +1,93 @@
+module main;
+
+trait Small {
+    type Item;
+
+    fn small(&self) -> Self::Item;
+}
+
+trait Large {
+    type Item;
+
+    fn large(&self) -> Self::Item;
+}
+
+struct Wide {
+    a: i64,
+    b: i64,
+    c: i64,
+}
+
+struct Source {}
+
+methods Source: Small {
+    type Item = u8;
+
+    fn small(&self) -> u8 {
+        1
+    }
+}
+
+methods Source: Large {
+    type Item = Wide;
+
+    fn large(&self) -> Wide {
+        Wide { a: 1, b: 2, c: 3 }
+    }
+}
+
+// Each field has the `Item` of the trait its struct's bound names.
+struct Holder<T: Large> {
+    source: T,
+    item: T::Item,
+}
+
+struct Byte<T: Small> {
+    source: T,
+    item: T::Item,
+}
+
+enum Held<T: Large> {
+    Nothing,
+    One(T, T::Item),
+}
+
+// An associated type that names another one, through its own bound.
+trait Outer {
+    type Item;
+
+    fn outer(&self) -> Self::Item;
+}
+
+struct Wrap<T> {
+    inner: T,
+}
+
+methods<T: Large> Wrap<T>: Outer {
+    type Item = T::Item;
+
+    fn outer(&self) -> T::Item {
+        self.inner.large()
+    }
+}
+
+struct Keeps<T: Outer> {
+    item: T::Item,
+    from: T,
+}
+
+fn main() {
+    let holder = Holder { source: Source {}, item: Wide { a: 1, b: 2, c: 3 } };
+    print(holder.item.c);
+    let byte = Byte { source: Source {}, item: 7 };
+    print(byte.item);
+    let held = Held::One(Source {}, Wide { a: 4, b: 5, c: 6 });
+    if let Held::One(_, item) = held {
+        print(item.a);
+        print(item.c);
+    }
+    let wrap = Wrap { inner: Source {} };
+    let keeps = Keeps { item: wrap.outer(), from: wrap };
+    print(keeps.item.b);
+    print(keeps.item.c);
+}

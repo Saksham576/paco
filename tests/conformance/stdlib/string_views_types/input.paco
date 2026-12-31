@@ -1,0 +1,15 @@
+use stdlib::string;
+
+fn keep(text: string) {}
+
+fn main() {
+    let text = " a ";
+    let owned: string = text.trim();
+    keep(text.get(0..1).unwrap());
+    keep(text.trim().clone());
+    let bytes = text.as_bytes();
+    bytes[0] = 65;
+    print(text.get(0, 1));
+    print(text + 1);
+    print(1 + text.trim());
+}

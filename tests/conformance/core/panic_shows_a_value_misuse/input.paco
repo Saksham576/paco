@@ -1,0 +1,13 @@
+struct Plain { n: i64 }
+
+fn plain() { panic(Plain { n: 1 }) }
+
+fn unit() { panic(()) }
+
+fn two() { panic("a", "b") }
+
+fn generic<T>(value: T) { panic(value) }
+
+fn main() {
+    plain();
+}

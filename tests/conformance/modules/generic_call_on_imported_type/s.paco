@@ -1,0 +1,70 @@
+module s;
+
+pub struct Pair<T> {
+    pub a: T,
+    pub b: T,
+}
+
+methods<T: Clone> Pair<T> {
+    pub fn clone(&self) -> Pair<T> {
+        Pair { a: self.a.clone(), b: self.b.clone() }
+    }
+}
+
+pub enum Tree {
+    Leaf(i64),
+    Many(Vec<Tree>),
+
+    pub fn clone(&self) -> Tree {
+        match self {
+            Tree::Leaf(n) => Tree::Leaf(*n),
+            Tree::Many(items) => Tree::Many(items.clone()),
+        }
+    }
+
+    pub fn sum(&self) -> i64 {
+        match self {
+            Tree::Leaf(n) => *n,
+            Tree::Many(items) => {
+                let mut total = 0;
+                for item in items {
+                    total = total + item.sum();
+                }
+                total
+            }
+        }
+    }
+}
+
+pub struct Span {
+    pub n: i64,
+
+    pub fn clone(&self) -> Span { Span { n: self.n + 100 } }
+    pub fn eq(&self, other: &Span) -> bool { self.n == other.n }
+}
+
+pub fn ranges() -> i64 {
+    let mut v = Vec::new();
+    v.push(Span { n: 1 });
+    v.clone()[0].n
+}
+
+pub fn pairs() -> i64 {
+    let mut v = Vec::new();
+    v.push(Pair { a: "x", b: "yy" });
+    let w = v.clone();
+    if w[0].b == "yy" { 2 } else { 0 }
+}
+
+pub fn trees() -> i64 {
+    let mut v = Vec::new();
+    v.push(Tree::Leaf(1));
+    v.push(Tree::Leaf(2));
+    Some(Tree::Many(v)).clone().unwrap().sum()
+}
+
+pub fn has() -> bool {
+    let mut v = Vec::new();
+    v.push(Span { n: 1 });
+    v.contains(&Span { n: 1 })
+}

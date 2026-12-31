@@ -1,0 +1,30 @@
+module shapes;
+
+#[deprecated(replace = "area2")]
+pub fn area(w: i64, h: i64) -> i64 { w * h }
+
+pub fn area2(w: i64, h: i64) -> i64 { w * h }
+
+#[deprecated("squares are gone")]
+pub struct Square {
+    pub side: i64,
+
+    pub fn new(side: i64) -> Square { Square { side: side } }
+}
+
+pub struct Rect {
+    pub w: i64,
+
+    #[deprecated(replace = "wide")]
+    pub fn width(&self) -> i64 { self.w }
+
+    pub fn wide(&self) -> i64 { self.w }
+
+    #[deprecated("make it yourself")]
+    pub fn unit() -> Rect { Rect { w: 1 } }
+}
+
+#[deprecated("too small", replace = "LIMIT")]
+pub const MAX: i64 = 9;
+
+pub const LIMIT: i64 = 99;

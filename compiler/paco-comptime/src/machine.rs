@@ -1,10 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use paco_mir::arrays::elements;
+use paco_mir::generator::RESUME_PARAMS;
 use paco_mir::glue::{
-    CELL_COUNT_OFFSET, CELL_LOCK_OFFSET, CELL_VALUE_OFFSET, CLOSURE_DROP_FN, CLOSURE_HEADER, CellGuard,
+    CELL_COUNT_OFFSET, CELL_LOCK_OFFSET, CELL_VALUE_OFFSET, CLOSURE_DROP_FN, CLOSURE_HEADER, CellGuard, CellRelease,
     OBJECT_VTABLE_OFFSET, SLICE_DATA_OFFSET, SLICE_LEN_OFFSET, STATIC_ENV_COUNT, VTABLE_HEADER, boxed, children,
-    dyn_owner, element_size, glue_fields, handle_fns, is_cell, unresolved,
+    dyn_owner, element_size, glue_fields, handle_fns, is_cell, is_generator, unresolved,
 };
 use paco_mir::{
     BOX_NEW, BinOp, Body, ComptimeValue, Constant, Local, Operand, Place, Profile, Rvalue, Statement, Terminator,
@@ -120,6 +122,9 @@ pub struct Machine<'p, 'b> {
     drops: HashMap<Type, bool>,
     borrowed: HashMap<String, Rc<HashSet<u32>>>,
     frames: Vec<Frame>,
+    /// The generators that can go on, by their blocks, with the MIR block
+    /// each goes on at.
+    suspended: HashMap<u64, (Frame, usize)>,
 }
 
 fn int_value(bytes: &[u8], width: IntWidth) -> i128 {
@@ -190,6 +195,7 @@ fn strip_borrow(ty: &Type) -> &Type {
 fn slice_elem(ty: &Type) -> Type {
     match strip_borrow(ty) {
         Type::Slice(elem) => elem.as_ref().clone(),
+        Type::Array(args) => args[0].clone(),
         other => panic!("expected a slice type, found {other:?}"),
     }
 }
@@ -230,6 +236,7 @@ impl<'p, 'b> Machine<'p, 'b> {
             drops: HashMap::new(),
             borrowed: HashMap::new(),
             frames: Vec::new(),
+            suspended: HashMap::new(),
         }
     }
 
@@ -282,7 +289,7 @@ impl<'p, 'b> Machine<'p, 'b> {
 
     fn is_real_aggregate(&self, ty: &Type) -> bool {
         matches!(ty, Type::Struct(name, _) if self.layouts.has_struct(name))
-            || matches!(ty, Type::Enum(..) | Type::Tuple(_) | Type::Slice(_) | Type::String)
+            || matches!(ty, Type::Enum(..) | Type::Tuple(_) | Type::Array(_) | Type::Slice(_) | Type::String)
     }
 
     fn size_of(&self, ty: &Type) -> usize {
@@ -293,6 +300,7 @@ impl<'p, 'b> Machine<'p, 'b> {
             }
             Type::Enum(name, args) => self.layouts.enum_layout(name, args).size as usize,
             Type::Tuple(items) => self.layouts.tuple_layout(items).size as usize,
+            Type::Array(_) => self.layouts.size_of(ty) as usize,
             Type::Slice(_) | Type::String => 16,
             Type::Int(width) => width.bytes() as usize,
             Type::Float(width) => width.bytes() as usize,
@@ -359,10 +367,12 @@ impl<'p, 'b> Machine<'p, 'b> {
         let result = match ty {
             Type::String | Type::Slice(_) | Type::Fn(..) => true,
             _ if is_cell(ty, self.layouts) || handle_fns(ty, self.layouts).is_some() => true,
+            _ if is_generator(ty, self.layouts) => true,
             _ if CellGuard::of(ty).is_some() || boxed(ty, self.layouts).is_some() || dyn_owner(ty).is_some() => true,
             _ if unresolved(ty) => false,
             Type::Struct(name, _) if !self.layouts.has_struct(name) => false,
-            Type::Struct(..) | Type::Enum(..) | Type::Tuple(_) => {
+            Type::Array(_) if elements(ty) == 0 => false,
+            Type::Struct(..) | Type::Enum(..) | Type::Tuple(_) | Type::Array(_) => {
                 self.user_drop(ty).is_some() || children(ty, self.layouts).iter().any(|child| self.needs_drop(child))
             }
             _ => false,
@@ -375,43 +385,73 @@ impl<'p, 'b> Machine<'p, 'b> {
     // calls and frames
     // ---------------------------------------------------------------
 
-    fn call(&mut self, name: &str, args: Vec<Vec<u8>>) -> Result<Vec<u8>, Error> {
+    fn call(&mut self, name: &str, mut args: Vec<Vec<u8>>) -> Result<Vec<u8>, Error> {
         let body = self.body(name)?;
+        if body.generator_params.is_some() {
+            return self.resume_generator(&args);
+        }
+        args.truncate(body.param_count);
+        let frame = self.new_frame(name, body);
+        let (result, frame) = self.in_frame(frame, |machine| {
+            machine.write_params(0, args)?;
+            machine.run_frame(0)
+        })?;
+        self.free_frame(frame)?;
+        match result {
+            Flow::Return(value) => Ok(value),
+            Flow::Goto(_) | Flow::Yield(_) => unreachable!("only a resume function yields"),
+        }
+    }
+
+    fn new_frame(&mut self, name: &str, body: Rc<Body>) -> Frame {
+        let borrowed = self.borrowed.entry(name.to_string()).or_insert_with(|| Rc::new(borrowed_locals(&body))).clone();
+        let locals = body.locals.iter().map(|local| self.memory.alloc(self.size_of(&local.ty), false)).collect();
+        let flags = vec![false; body.locals.len()];
+        let span = body.span;
+        Frame { body, locals, flags, borrowed, scratch: Vec::new(), span }
+    }
+
+    /// Runs `run` with `frame` as the running one, and gives it back.
+    fn in_frame<T>(
+        &mut self,
+        frame: Frame,
+        run: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<(T, Frame), Error> {
         if self.depth >= self.limits.call_depth {
             return self.fail(format!(
                 "exceeded the comptime call-depth limit ({} nested calls) — this usually means unbounded recursion",
                 self.limits.call_depth
             ));
         }
-        let borrowed = self.borrowed.entry(name.to_string()).or_insert_with(|| Rc::new(borrowed_locals(&body))).clone();
-        let mut locals = Vec::with_capacity(body.locals.len());
-        for local in &body.locals {
-            locals.push(self.memory.alloc(self.size_of(&local.ty), false));
-        }
-        let flags = vec![false; body.locals.len()];
-        let span = body.span;
-        self.frames.push(Frame { body: body.clone(), locals, flags, borrowed, scratch: Vec::new(), span });
+        self.frames.push(frame);
         self.depth += 1;
-        let result = self.run_frame(args);
+        let result = run(self);
         self.depth -= 1;
         let frame = self.frames.pop().expect("the frame just run");
-        for address in frame.locals.into_iter().chain(frame.scratch) {
-            self.memory.free(address)?;
-        }
-        result
+        Ok((result?, frame))
     }
 
-    fn run_frame(&mut self, args: Vec<Vec<u8>>) -> Result<Vec<u8>, Error> {
+    fn free_frame(&mut self, frame: Frame) -> Result<(), Error> {
+        frame.locals.into_iter().chain(frame.scratch).try_for_each(|address| self.memory.free(address))
+    }
+
+    /// Gives the running frame `args` as its locals from `first` on.
+    fn write_params(&mut self, first: usize, args: Vec<Vec<u8>>) -> Result<(), Error> {
         let body = self.frame().body.clone();
-        for (index, value) in args.into_iter().enumerate().take(body.param_count) {
+        for (index, value) in args.into_iter().enumerate() {
+            let index = first + index;
             let address = self.frame().locals[index];
             self.memory.write(address, &value).map_err(|error| self.located(error))?;
-            let ty = body.locals[index].ty.clone();
-            if self.needs_drop(&ty) {
+            if self.needs_drop(&body.locals[index].ty) {
                 self.frame_mut().flags[index] = true;
             }
         }
-        let mut block = 0;
+        Ok(())
+    }
+
+    /// Runs the current frame from `block` until it returns or yields.
+    fn run_frame(&mut self, mut block: usize) -> Result<Flow, Error> {
+        let body = self.frame().body.clone();
         loop {
             let data = &body.blocks[block];
             for (index, statement) in data.statements.iter().enumerate() {
@@ -423,9 +463,44 @@ impl<'p, 'b> Machine<'p, 'b> {
             self.tick()?;
             match self.terminator(&data.terminator).map_err(|error| self.located(error))? {
                 Flow::Goto(next) => block = next,
-                Flow::Return(value) => return Ok(value),
+                end => return Ok(end),
             }
         }
+    }
+
+    /// A generator that owns `args`: the address of a block that holds only
+    /// the resume function. Its frame waits in `suspended`.
+    fn new_generator(&mut self, resume: &str, args: Vec<Vec<u8>>) -> Result<u64, Error> {
+        let body = self.body(resume)?;
+        let frame = self.new_frame(resume, body);
+        let ((), frame) = self.in_frame(frame, |machine| machine.write_params(RESUME_PARAMS, args))?;
+        let block = self.memory.alloc(8, false);
+        let resume = self.function_pointer(resume);
+        self.memory.write_u64(block, resume)?;
+        self.suspended.insert(block, (frame, 0));
+        Ok(block)
+    }
+
+    /// Calls a resume function: `args` are the generator's block and where
+    /// the next item goes, null to drop what the generator holds.
+    fn resume_generator(&mut self, args: &[Vec<u8>]) -> Result<Vec<u8>, Error> {
+        let [block, item] = [0, 1].map(|index| u64::from_le_bytes(args[index][..].try_into().expect("an address")));
+        let Some((frame, next)) = self.suspended.remove(&block) else { return Ok(vec![0]) };
+        if item == 0 {
+            let ((), frame) = self.in_frame(frame, Self::drop_all_owned)?;
+            self.free_frame(frame)?;
+            return Ok(vec![0]);
+        }
+        let (end, frame) = self.in_frame(frame, |machine| {
+            machine.write_params(0, args.to_vec())?;
+            machine.run_frame(next)
+        })?;
+        if let Flow::Yield(next) = end {
+            self.suspended.insert(block, (frame, next));
+            return Ok(vec![1]);
+        }
+        self.free_frame(frame)?;
+        Ok(vec![0])
     }
 
     fn scratch(&mut self, size: usize) -> u64 {
@@ -442,6 +517,19 @@ impl<'p, 'b> Machine<'p, 'b> {
         self.frame().locals[local.0 as usize]
     }
 
+    /// The address of what `place` holds, for reaching a part of it: a local that
+    /// is a borrow stands for what it points at, wherever the borrow itself is.
+    fn held_address(&mut self, place: &Place) -> Result<(u64, Type), Error> {
+        let (address, ty) = self.place_address(place)?;
+        if let Place::Local(local) = place
+            && !self.is_real_aggregate(&ty)
+            && self.frame().borrowed.contains(&local.0)
+        {
+            return Ok((self.memory.read_u64(address)?, ty));
+        }
+        Ok((address, ty))
+    }
+
     fn place_address(&mut self, place: &Place) -> Result<(u64, Type), Error> {
         match place {
             Place::Local(local) => {
@@ -455,20 +543,19 @@ impl<'p, 'b> Machine<'p, 'b> {
                 Ok((address, ty))
             }
             Place::Field { base, field } => {
-                let (base_address, base_ty) = self.place_address(base)?;
+                let (base_address, base_ty) = self.held_address(base)?;
                 let (ty, offset) = self.field_of(&base_ty, field);
                 Ok((base_address + offset, ty))
             }
             Place::VariantField { base, variant, index } => {
-                let (base_address, base_ty) = self.place_address(base)?;
+                let (base_address, base_ty) = self.held_address(base)?;
                 let (ty, offset) = self.variant_field(&base_ty, variant, *index);
                 Ok((base_address + offset, ty))
             }
             Place::Index { base, index } => {
-                let (base_address, base_ty) = self.place_address(base)?;
+                let (base_address, base_ty) = self.held_address(base)?;
                 let elem = slice_elem(&base_ty);
-                let data = self.memory.read_u64(base_address + SLICE_DATA_OFFSET as u64)?;
-                let len = self.memory.read_u64(base_address + SLICE_LEN_OFFSET as u64)?;
+                let (data, len) = self.elements_at(base_address, &base_ty)?;
                 let index_ty = self.operand_ty(index);
                 let index = self.int_operand(index, &index_ty)? as u64;
                 if index >= len {
@@ -477,10 +564,24 @@ impl<'p, 'b> Machine<'p, 'b> {
                 Ok((data + index * element_size(&elem, self.layouts), elem))
             }
             Place::Deref { address, ty } => {
-                let address = self.pointer(address)?;
+                let address = match address.as_ref() {
+                    literal @ Operand::Constant(Constant::Str(_)) => self.operand_address(literal)?,
+                    address => self.pointer(address)?,
+                };
                 Ok((address, ty.clone()))
             }
         }
+    }
+
+    /// Where the elements of the array or slice at `address` start, and how
+    /// many there are.
+    fn elements_at(&self, address: u64, ty: &Type) -> Result<(u64, u64), Error> {
+        let ty = strip_borrow(ty);
+        if matches!(ty, Type::Array(_)) {
+            return Ok((address, elements(ty)));
+        }
+        let data = self.memory.read_u64(address + SLICE_DATA_OFFSET as u64)?;
+        Ok((data, self.memory.read_u64(address + SLICE_LEN_OFFSET as u64)?))
     }
 
     fn read_place(&mut self, place: &Place) -> Result<Vec<u8>, Error> {
@@ -575,7 +676,11 @@ impl<'p, 'b> Machine<'p, 'b> {
             Operand::Copy(place) | Operand::Move(place) => Ok(self.place_address(place)?.0),
             Operand::Constant(constant) => {
                 let bytes = self.constant(constant)?;
-                let address = self.scratch(bytes.len());
+                // A borrow of a literal string may outlive the frame.
+                let address = match constant {
+                    Constant::Str(_) => self.memory.alloc(bytes.len(), true),
+                    _ => self.scratch(bytes.len()),
+                };
                 self.memory.write(address, &bytes)?;
                 Ok(address)
             }
@@ -686,12 +791,36 @@ impl<'p, 'b> Machine<'p, 'b> {
     /// Gives back the access that the guard at `address` holds.
     fn release_cell(&mut self, guard: CellGuard, address: u64) -> Result<(), Error> {
         let state = self.memory.read_u64(address)? + CELL_LOCK_OFFSET as u64;
-        let left = match guard {
-            CellGuard::Reader => self.memory.read_u64(state)? - 1,
-            CellGuard::Writer => 0,
-            CellGuard::Lock => return Ok(()),
+        let left = match guard.release() {
+            CellRelease::Reader => self.memory.read_u64(state)? - 1,
+            CellRelease::Writer => 0,
+            CellRelease::Unlock(_) => return Ok(()),
         };
         self.memory.write_u64(state, left)
+    }
+
+    /// Gives back the count that the closure at `address` holds on its
+    /// environment.
+    fn drop_closure(&mut self, address: u64) -> Result<(), Error> {
+        let env = self.memory.read_u64(address)?;
+        if env == 0 {
+            return Ok(());
+        }
+        let header = env - CLOSURE_HEADER as u64;
+        let count = self.memory.read_u64(header)?;
+        if count == STATIC_ENV_COUNT as u64 {
+            return Ok(());
+        }
+        self.memory.write_u64(header, count.wrapping_sub(1))?;
+        if count == 1 {
+            let drop_fn = self.memory.read_u64(env + CLOSURE_DROP_FN as u64)?;
+            if drop_fn != 0 {
+                let name = self.function_name(drop_fn)?;
+                self.call(&name, vec![env.to_le_bytes().to_vec()])?;
+            }
+            self.memory.free(header)?;
+        }
+        Ok(())
     }
 
     fn drop_at(&mut self, ty: &Type, address: u64) -> Result<(), Error> {
@@ -714,26 +843,7 @@ impl<'p, 'b> Machine<'p, 'b> {
             return self.release_cell(guard, address);
         }
         match ty {
-            Type::Fn(..) => {
-                let env = self.memory.read_u64(address)?;
-                if env == 0 {
-                    return Ok(());
-                }
-                let header = env - CLOSURE_HEADER as u64;
-                let count = self.memory.read_u64(header)?;
-                if count == STATIC_ENV_COUNT as u64 {
-                    return Ok(());
-                }
-                self.memory.write_u64(header, count.wrapping_sub(1))?;
-                if count == 1 {
-                    let drop_fn = self.memory.read_u64(env + CLOSURE_DROP_FN as u64)?;
-                    if drop_fn != 0 {
-                        let name = self.function_name(drop_fn)?;
-                        self.call(&name, vec![env.to_le_bytes().to_vec()])?;
-                    }
-                    self.memory.free(header)?;
-                }
-            }
+            Type::Fn(..) => self.drop_closure(address)?,
             Type::String | Type::Slice(_) => {
                 let data = self.memory.read_u64(address + SLICE_DATA_OFFSET as u64)?;
                 if let Type::Slice(elem) = ty
@@ -757,22 +867,18 @@ impl<'p, 'b> Machine<'p, 'b> {
                     self.memory.free(pointer)?;
                 }
             }
-            _ if is_cell(ty, self.layouts) || dyn_owner(ty).is_some() => {
-                let cell = self.memory.read_u64(address)?;
-                if cell == 0 {
-                    return Ok(());
+            _ if is_generator(ty, self.layouts) => {
+                let block = self.memory.read_u64(address)?;
+                if block != 0 {
+                    self.resume_generator(&[block.to_le_bytes().to_vec(), vec![0; 8]])?;
+                    self.memory.free(block)?;
                 }
-                let count = self.memory.read_u64(cell + CELL_COUNT_OFFSET as u64)?;
-                self.memory.write_u64(cell + CELL_COUNT_OFFSET as u64, count.wrapping_sub(1))?;
-                if count == 1 {
-                    if dyn_owner(ty).is_some() {
-                        self.drop_object_value(address, cell + CELL_VALUE_OFFSET as u64)?;
-                    } else if let Type::Struct(_, args) = ty
-                        && let Some(inner) = args.first()
-                    {
-                        self.drop_at(inner, cell + CELL_VALUE_OFFSET as u64)?;
-                    }
-                    self.memory.free(cell)?;
+            }
+            _ if is_cell(ty, self.layouts) || dyn_owner(ty).is_some() => self.release_count(ty, address)?,
+            Type::Array(args) => {
+                let size = element_size(&args[0], self.layouts);
+                for index in 0..elements(ty) {
+                    self.drop_at(&args[0], address + index * size)?;
                 }
             }
             Type::Enum(name, args) => {
@@ -790,6 +896,27 @@ impl<'p, 'b> Machine<'p, 'b> {
                     self.drop_at(&field_ty, address + offset)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Gives up one reference to the `Rc`, `Arc` or the like at `address`.
+    fn release_count(&mut self, ty: &Type, address: u64) -> Result<(), Error> {
+        let cell = self.memory.read_u64(address)?;
+        if cell == 0 {
+            return Ok(());
+        }
+        let count = self.memory.read_u64(cell + CELL_COUNT_OFFSET as u64)?;
+        self.memory.write_u64(cell + CELL_COUNT_OFFSET as u64, count.wrapping_sub(1))?;
+        if count == 1 {
+            if dyn_owner(ty).is_some() {
+                self.drop_object_value(address, cell + CELL_VALUE_OFFSET as u64)?;
+            } else if let Type::Struct(_, args) = ty
+                && let Some(inner) = args.first()
+            {
+                self.drop_at(inner, cell + CELL_VALUE_OFFSET as u64)?;
+            }
+            self.memory.free(cell)?;
         }
         Ok(())
     }
@@ -848,11 +975,19 @@ impl<'p, 'b> Machine<'p, 'b> {
                     self.clone_at(inner, copy)?;
                 }
             }
+            // The type checker rejects the clone; a null pointer owns nothing.
+            _ if is_generator(ty, self.layouts) => self.memory.write_u64(address, 0)?,
             _ if is_cell(ty, self.layouts) || dyn_owner(ty).is_some() => {
                 let cell = self.memory.read_u64(address)?;
                 if cell != 0 {
                     let count = self.memory.read_u64(cell + CELL_COUNT_OFFSET as u64)?;
                     self.memory.write_u64(cell + CELL_COUNT_OFFSET as u64, count + 1)?;
+                }
+            }
+            Type::Array(args) => {
+                let size = element_size(&args[0], self.layouts);
+                for index in 0..elements(ty) {
+                    self.clone_at(&args[0], address + index * size)?;
                 }
             }
             Type::Enum(name, args) => {
@@ -1043,7 +1178,7 @@ impl<'p, 'b> Machine<'p, 'b> {
             }
             Rvalue::Subslice { place, start, end } => self.subslice(place, start, end),
             Rvalue::Discriminant(place) => {
-                let (address, ty) = self.place_address(place)?;
+                let (address, ty) = self.held_address(place)?;
                 let width = self.layouts.enum_tag_width(strip_borrow(&ty));
                 let tag = self.memory.read(address, width.bytes() as usize)?;
                 Ok(cast(&tag, &Type::Int(width), &Type::Int(IntWidth::I64)))
@@ -1052,10 +1187,14 @@ impl<'p, 'b> Machine<'p, 'b> {
                 let address = self.pointer(address)?;
                 self.memory.read(address, self.size_of(ty))
             }
-            Rvalue::RawAlloc { size } => Ok(self.scratch(*size as usize).to_le_bytes().to_vec()),
+            Rvalue::RawAlloc { size, .. } => Ok(self.scratch(*size as usize).to_le_bytes().to_vec()),
             Rvalue::Ref { place, .. } => Ok(self.place_address(place)?.0.to_le_bytes().to_vec()),
             Rvalue::FuncAddr(name) => Ok(self.function_pointer(name).to_le_bytes().to_vec()),
             Rvalue::DropGlue(_) => Ok(0u64.to_le_bytes().to_vec()),
+            Rvalue::Generator { resume, args } => {
+                let args = args.iter().map(|arg| self.owned_operand(arg)).collect::<Result<_, _>>()?;
+                Ok(self.new_generator(resume, args)?.to_le_bytes().to_vec())
+            }
             Rvalue::StaticEnv(thunk) => {
                 let header = self.memory.alloc(24, true);
                 let thunk = self.function_pointer(thunk);
@@ -1092,18 +1231,38 @@ impl<'p, 'b> Machine<'p, 'b> {
     /// `&place[start..end]`. Here `&[]T` is the address of its pair, as every
     /// borrow is, so the pair gets memory that lasts as long as the machine.
     fn subslice(&mut self, place: &Place, start: &Operand, end: &Operand) -> Result<Vec<u8>, Error> {
-        let descriptor = self.descriptor(place)?;
-        let elem = slice_elem(&self.place_ty(place));
-        let data = u64::from_le_bytes(descriptor[..8].try_into().expect("a pointer"));
-        let len = u64::from_le_bytes(descriptor[8..16].try_into().expect("a length"));
+        let ty = self.place_ty(place);
+        let elem = slice_elem(&ty);
+        let (data, len) = if let Type::Array(_) = strip_borrow(&ty) {
+            let (address, _) = self.place_address(place)?;
+            self.elements_at(address, &ty)?
+        } else {
+            let descriptor = self.descriptor(place)?;
+            let word = |at: usize| u64::from_le_bytes(descriptor[at..at + 8].try_into().expect("a word"));
+            (word(0), word(8))
+        };
         let start = self.int_operand(start, &Type::Int(IntWidth::I64))? as u64;
         let end = self.int_operand(end, &Type::Int(IntWidth::I64))? as u64;
         if end > len || start > end {
             return self.fail(format!("range {}..{} out of bounds for length {len}", start as i64, end as i64));
         }
+        let data = data + start * element_size(&elem, self.layouts);
+        self.view(&[data.to_le_bytes(), (end - start).to_le_bytes()].concat())
+    }
+
+    /// Puts the second argument where the first points and gives what was there.
+    fn value_replace(&mut self, args: &[Operand]) -> Result<Vec<u8>, Error> {
+        let address = u64::from_le_bytes(self.operand(&args[0])?[..8].try_into().expect("a pointer"));
+        let value = self.owned_operand(&args[1])?;
+        let old = self.memory.read(address, value.len())?;
+        self.memory.write(address, &value)?;
+        Ok(old)
+    }
+
+    /// The borrow of a `[data, len]` pair that no place holds.
+    fn view(&mut self, descriptor: &[u8]) -> Result<Vec<u8>, Error> {
         let view = self.memory.alloc(16, false);
-        self.memory.write_u64(view, data + start * element_size(&elem, self.layouts))?;
-        self.memory.write_u64(view + 8, end - start)?;
+        self.memory.write(view, descriptor)?;
         Ok(view.to_le_bytes().to_vec())
     }
 
@@ -1167,6 +1326,16 @@ impl<'p, 'b> Machine<'p, 'b> {
                     let (_, offset) = self.layouts.tuple_field(items, index);
                     let value = self.owned_operand(field)?;
                     bytes[offset as usize..offset as usize + value.len()].copy_from_slice(&value);
+                }
+            }
+            (Type::Array(args), None) => {
+                let stride = element_size(&args[0], self.layouts) as usize;
+                for (index, field) in fields.iter().enumerate() {
+                    if self.operand_ty(field) == Type::Unit {
+                        continue;
+                    }
+                    let value = self.owned_operand(field)?;
+                    bytes[index * stride..index * stride + value.len()].copy_from_slice(&value);
                 }
             }
             _ => return self.fail(format!("cannot build a value of {ty:?}")),
@@ -1357,7 +1526,7 @@ impl<'p, 'b> Machine<'p, 'b> {
                 self.call_terminator(&target.0, args, destination.as_ref())?;
                 Ok(Flow::Goto(resume.0 as usize))
             }
-            Terminator::CallIndirect { callee, args, destination, resume } => {
+            Terminator::CallIndirect { callee, args, destination, resume, .. } => {
                 let pointer = self.pointer(callee)?;
                 let name = self.function_name(pointer)?;
                 let mut values = Vec::with_capacity(args.len());
@@ -1382,6 +1551,12 @@ impl<'p, 'b> Machine<'p, 'b> {
                 let value = self.owned_operand(operand)?;
                 self.drop_all_owned()?;
                 Ok(Flow::Return(value))
+            }
+            Terminator::Yield { value, resume } => {
+                let value = self.owned_operand(value)?;
+                let item = self.memory.read_u64(self.local_address(Local(1)))?;
+                self.memory.write(item, &value)?;
+                Ok(Flow::Yield(resume.0 as usize))
             }
             Terminator::Unreachable => self.fail("entered unreachable code"),
         }
@@ -1445,17 +1620,16 @@ impl<'p, 'b> Machine<'p, 'b> {
             "rt_wait_fd" => return Err(not_allowed("waiting on a file descriptor")),
             "rt_exit" => return Err(not_allowed("ending the process")),
             _ if name.starts_with("rt_tcp_") || name.starts_with("rt_net_") => return Err(not_allowed("network I/O")),
+            _ if name.starts_with("rt_scope_") => return Err(not_allowed("opening a task scope")),
+            "rt_cancelled" => return Err(not_allowed("asking whether the task is cancelled")),
             "paco_rt_spawn" | "paco_rt_spawn_blocking" | "paco_rt_join" => return Err(not_allowed("spawning a task")),
             "paco_rt_channel"
             | "paco_rt_send"
             | "paco_rt_recv"
             | "paco_rt_sender_close"
             | "paco_rt_receiver_close"
-            | "paco_rt_receiver_is_ready" => return Err(not_allowed("using a channel")),
-            "paco_rt_generator_new" | "paco_rt_generator_next" | "paco_rt_generator_yield" => {
-                return Err(not_allowed("running a generator (`iter fn`)"));
-            }
-            "paco_calloc" | "paco_alloc" => self.paco_alloc(name, args)?,
+            | "paco_rt_select" => return Err(not_allowed("using a channel")),
+            "paco_calloc" | "paco_calloc_aligned" | "paco_alloc" => self.paco_alloc(name, args)?,
             "paco_free" => {
                 let pointer = self.pointer(&args[0])?;
                 self.memory.free(pointer)?;
@@ -1478,6 +1652,10 @@ impl<'p, 'b> Machine<'p, 'b> {
             "string_char_at" | "string_byte_at" | "string_slice_utf8" => {
                 self.string_lookup(name, args, dest_ty.as_ref())?
             }
+            "string_as_bytes" => {
+                let descriptor = self.operand_descriptor(&args[0])?;
+                Some(self.view(&descriptor)?)
+            }
             "string_to_bytes" => {
                 let text = self.string(&args[0])?;
                 Some(self.new_string(&text)?)
@@ -1487,13 +1665,7 @@ impl<'p, 'b> Machine<'p, 'b> {
             "bytes_write_string" => self.bytes_write_string(args)?,
             "slice_sort" => self.slice_sort(args)?,
             "slice_take" => self.slice_take(args)?,
-            "value_replace" => {
-                let address = u64::from_le_bytes(self.operand(&args[0])?[..8].try_into().expect("a pointer"));
-                let value = self.owned_operand(&args[1])?;
-                let old = self.memory.read(address, value.len())?;
-                self.memory.write(address, &value)?;
-                Some(old)
-            }
+            "value_replace" => Some(self.value_replace(args)?),
             "string_hash" => self.string_hash(args)?,
             "uint_to_string" => {
                 let value = self.int_operand(&args[0], &Type::Int(IntWidth::U64))? as u64;
@@ -1592,7 +1764,8 @@ impl<'p, 'b> Machine<'p, 'b> {
 
     fn paco_alloc(&mut self, name: &str, args: &[Operand]) -> Result<Option<Vec<u8>>, Error> {
         let size = match args {
-            [count, size] => {
+            // Every allocation starts at an address aligned for any type.
+            [count, size] | [count, size, _, _] => {
                 (self.int_operand(count, &Type::Int(IntWidth::I64))?
                     * self.int_operand(size, &Type::Int(IntWidth::I64))?) as usize
             }
@@ -1616,7 +1789,10 @@ impl<'p, 'b> Machine<'p, 'b> {
             _ => {
                 let end = self.int_operand(&args[2], &Type::Int(IntWidth::I64))? as i64;
                 match paco_runtime::text::slice_utf8(&text, pos, end).map(<[u8]>::to_vec) {
-                    Some(slice) => Some(self.new_string(&slice)?),
+                    Some(slice) => {
+                        let bytes = self.new_string(&slice)?;
+                        Some(self.view(&bytes)?)
+                    }
                     None => None,
                 }
             }
@@ -1756,8 +1932,11 @@ impl<'p, 'b> Machine<'p, 'b> {
             cell = self.memory.read_u64(cell)?;
         }
         match op {
-            // Comptime runs on one thread: holding the lock is a no-op.
-            "lock" | "unlock" => Ok(None),
+            // Comptime runs on one thread and ends at a panic: a lock is always
+            // free and never poisoned.
+            "lock_shared" | "lock_exclusive" => Ok(Some(0i64.to_le_bytes().to_vec())),
+            "unlock_shared" | "unlock_exclusive" | "unlock_clear" => Ok(None),
+            "is_poisoned" => Ok(Some(vec![0])),
             "address" | "guard" => Ok(Some(cell.to_le_bytes().to_vec())),
             "value" => Ok(Some((cell + CELL_VALUE_OFFSET as u64).to_le_bytes().to_vec())),
             "get" => {
@@ -2017,6 +2196,17 @@ impl<'p, 'b> Machine<'p, 'b> {
                 }
                 ComptimeValue::Record(ty.clone(), fields)
             }
+            Type::Array(args) => {
+                let size = self.size_of(&args[0]);
+                let mut items = Vec::new();
+                for index in 0..elements(ty) as usize {
+                    items.push(self.decode(&args[0], &bytes[index * size..(index + 1) * size])?);
+                }
+                ComptimeValue::Record(ty.clone(), items)
+            }
+            Type::Struct(name, _) if self.layouts.is_union(name) => {
+                return self.fail(format!("the value of a `comptime` expression cannot hold the union `{name}`"));
+            }
             Type::Struct(name, args) if self.layouts.has_struct(name) => {
                 let mut fields = Vec::new();
                 for (field_ty, offset) in self.layouts.struct_fields(name, args) {
@@ -2055,6 +2245,8 @@ impl<'p, 'b> Machine<'p, 'b> {
 
 enum Flow {
     Goto(usize),
+    /// The item is written; the block to go on at.
+    Yield(usize),
     Return(Vec<u8>),
 }
 

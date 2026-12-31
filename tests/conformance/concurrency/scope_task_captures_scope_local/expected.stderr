@@ -1,0 +1,12 @@
+error[PACO-E0602] input.paco:4:17: a task cannot borrow `local`, which is declared inside its `scope`
+  note at input.paco:2:11: this closure returns before the task has to end
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+error[PACO-E0602] input.paco:9:17: a task cannot borrow `local`, which is declared inside its `scope`
+  note at input.paco:6:11: this closure returns before the task has to end
+  note at input.paco:8:17: borrowed here
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+error[PACO-E0602] input.paco:10:17: a task cannot borrow `local`, which is declared inside its `scope`
+  note at input.paco:6:11: this closure returns before the task has to end
+  note at input.paco:8:17: borrowed here
+  note: declare it before the `scope` call, write `move` on the closure, or open a `scope` around the task
+

@@ -1,0 +1,7 @@
+fn main() {
+    print(1e999);
+    let small: f32 = 1e39;
+    print(small);
+    let fits: f32 = 3.4e38;
+    print(fits);
+}

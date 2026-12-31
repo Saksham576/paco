@@ -1,0 +1,50 @@
+use stdlib::io;
+use stdlib::net;
+
+fn kind(error: net::NetError) -> string {
+    match error.kind {
+        io::ErrorKind::NotConnected => "closed",
+        _ => error.message,
+    }
+}
+
+fn accept_one(listener: Arc<net::Listener>, ready: Sender<i64>) -> string {
+    let _ = ready.send(1);
+    match listener.accept() {
+        Ok(_) => "accepted",
+        Err(error) => kind(error),
+    }
+}
+
+fn read_some(stream: Arc<net::Stream>, ready: Sender<i64>) -> string {
+    let _ = ready.send(1);
+    match stream.read(64) {
+        Ok(bytes) => bytes.len().display(),
+        Err(error) => kind(error),
+    }
+}
+
+fn main() {
+    let listener = Arc::new(net::listen_on(&"127.0.0.1", 0).unwrap());
+    let client = net::connect(&"127.0.0.1", listener.port()).unwrap();
+    let server = Arc::new(listener.accept().unwrap());
+
+    let (accept_tx, accept_rx) = channel<i64>(capacity: 1);
+    let (read_tx, read_rx) = channel<i64>(capacity: 1);
+    let accepting = spawn accept_one(listener.clone(), accept_tx);
+    let reading = spawn read_some(server.clone(), read_tx);
+    let _ = accept_rx.recv();
+    let _ = read_rx.recv();
+    listener.close();
+    server.close();
+    print(accepting.join().unwrap_or("panicked"));
+    print(reading.join().unwrap_or("panicked"));
+
+    // The other side sees an ordinary end, and closing again does nothing.
+    print(client.read(64).unwrap().len());
+    server.close();
+    match server.write_string(&"more") {
+        Ok(_) => print("written"),
+        Err(error) => print(kind(error)),
+    }
+}

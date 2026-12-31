@@ -1,0 +1,7 @@
+fn main() {
+    let x: i32 = 7;
+    print(x.saturating_shl(2));
+    print(x.wrapping_shl(1.5));
+    print(x.wrapping_shr());
+    print(x.wrapping_neg(1));
+}

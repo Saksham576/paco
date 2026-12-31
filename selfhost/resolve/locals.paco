@@ -23,7 +23,6 @@ pub struct Occurrence {
 /// span so it survives AST clones) to the local binding it denotes.
 pub struct Locals {
     occurrences: Vec<Occurrence>,
-    // shortcut: #412, a `Span` can't derive the `Hash` and `Eq` of a key.
     by_place: Map<(i64, i64, i64), Vec<i64>>,
     count: i64,
 
@@ -36,9 +35,7 @@ pub struct Locals {
         if index < 0 {
             return None;
         }
-        // shortcut: #550, a `Copy` struct read through `self.v[i]` counts as moved.
-        let found = &self.occurrences[index];
-        Some(found.id)
+        Some(self.occurrences[index].id)
     }
 
     /// The local an `Expr::Ident` refers to, if it names one.

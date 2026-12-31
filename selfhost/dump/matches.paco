@@ -2,6 +2,7 @@ module dump;
 
 use pacoc/ast;
 use pacoc/matching;
+use pacoc/text;
 use stdlib::string;
 
 /// A few lines per `match`, in source order: what no arm covers, then what
@@ -29,11 +30,7 @@ struct MatchFinder {
 methods MatchFinder: ast::Visit {
     fn visit_expr(&mut self, expr: &ast::Expr) {
         if let ast::Expr::Match { arms, span, .. } = expr {
-            let mut copy: Vec<ast::MatchArm> = Vec::new();
-            for arm in arms {
-                copy.push(arm.clone());
-            }
-            self.found.push(copy);
+            self.found.push(arms.clone());
             let mut range = StringBuf::new();
             push_range(&mut range, span.start(), span.end());
             self.spans.push(range.to_string());
@@ -117,7 +114,15 @@ methods PatternShapes: matching::Signature {
                 ast::Pat::Literal(ast::Literal::Bool(_), _) => {
                     return two(constructor("true", 0, &heads), constructor("false", 0, &heads));
                 }
-                ast::Pat::Literal(_, _) | ast::Pat::Range { .. } => { return matching::Shape::Open; }
+                ast::Pat::Literal(ast::Literal::Int { .. }, _) => { return ints(&heads); }
+                ast::Pat::Literal(ast::Literal::Char(_), _) => { return matching::Shape::Chars; }
+                ast::Pat::Literal(_, _) => { return matching::Shape::Open; }
+                ast::Pat::Range { start, .. } => {
+                    return match &**start {
+                        ast::Pat::Literal(ast::Literal::Char(_), _) => matching::Shape::Chars,
+                        _ => ints(&heads),
+                    };
+                }
                 ast::Pat::Tuple(items, _) => { return one(constructor("", items.len(), &heads)); }
                 ast::Pat::Enum { path, .. } | ast::Pat::Struct { path, .. } => {
                     return self.named(path, &heads);
@@ -127,14 +132,6 @@ methods PatternShapes: matching::Signature {
             }
         }
         matching::Shape::Unknown
-    }
-
-    fn duplicate(&self, column: &Vec<ast::Pat>) -> Vec<ast::Pat> {
-        let mut copy: Vec<ast::Pat> = Vec::new();
-        for pattern in column {
-            copy.push(pattern.clone());
-        }
-        copy
     }
 }
 
@@ -173,6 +170,31 @@ fn two(
     constructors.push(first);
     constructors.push(second);
     matching::Shape::Closed(constructors)
+}
+
+/// `i8` when every integer in `heads` is one, so that arms can cover the whole
+/// type, and `i64` otherwise.
+fn ints(heads: &Vec<ast::Pat>) -> matching::Shape<Vec<ast::Pat>> {
+    let mut last: u64 = 127;
+    for head in heads {
+        let small = match head {
+            ast::Pat::Range { start, end, .. } => is_small(start) && is_small(end),
+            _ => is_small(head),
+        };
+        if !small {
+            last = 9223372036854775807;
+        }
+    }
+    matching::Shape::Ints { min: matching::Position::new(true, last + 1), max: matching::Position::new(false, last) }
+}
+
+fn is_small(pattern: &ast::Pat) -> bool {
+    match pattern {
+        ast::Pat::Literal(ast::Literal::Int { negative, magnitude }, _) => {
+            *magnitude <= 127 || *negative && *magnitude == 128
+        }
+        _ => true,
+    }
 }
 
 fn option(heads: &Vec<ast::Pat>) -> matching::Shape<Vec<ast::Pat>> {
@@ -227,8 +249,7 @@ fn with_names(name: string, names: Vec<string>, heads: &Vec<ast::Pat>) -> matchi
 }
 
 fn ends_alike(path: &Vec<string>, name: &string) -> bool {
-    let segments = name.split(&"::");
-    !path.is_empty() && path[path.len() - 1] == segments[segments.len() - 1]
+    !path.is_empty() && path[path.len() - 1] == text::after_last(name, &"::")
 }
 
 /// Adds the patterns that `pattern` stands for: the alternatives of an

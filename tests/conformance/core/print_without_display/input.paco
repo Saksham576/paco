@@ -1,0 +1,10 @@
+struct Point {
+    x: i64,
+}
+
+fn main() {
+    let points = slice_of_zeros<Point>(1);
+    print(points);
+    let double = |x: i64| x * 2;
+    print(double);
+}

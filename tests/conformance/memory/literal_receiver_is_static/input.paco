@@ -1,0 +1,54 @@
+module main;
+
+use stdlib::string;
+
+const DAYS: string = "ThuFriSat";
+const JOINED: string = "Thu" + "FriSat";
+
+trait Middle {
+    fn middle(&self) -> &string;
+}
+
+methods string: Middle {
+    fn middle(&self) -> &string {
+        self.get(3..6).unwrap_or(&"")
+    }
+}
+
+fn name(index: i64) -> &string {
+    "ThuFriSat".get(index * 3..index * 3 + 3).unwrap_or(&"?")
+}
+
+/// Takes memory again, over whatever was freed by mistake.
+fn churn(n: i64) -> string {
+    "x" + n.display() + "yyyyyyyy"
+}
+
+fn main() {
+    let literal = "ThuFriSat".get(3..6).unwrap_or(&"");
+    let a = churn(1);
+    let constant = DAYS.get(6..9).unwrap();
+    let b = churn(2);
+    let folded = JOINED.get(0..3).unwrap();
+    let c = churn(3);
+    let trimmed = "  Fri  ".trim();
+    let d = churn(4);
+    let through_trait = "ThuFriSat".middle();
+    let e = churn(5);
+    let bytes = "Fri".as_bytes();
+    let f = churn(6);
+    let parts = "a,b,c".split(&",").collect<Vec<&string>>();
+    let g = churn(7);
+    let returned = name(2);
+    let h = churn(8);
+    print(literal + " " + constant + " " + folded + " " + trimmed + " " + through_trait);
+    print(bytes[0].display() + " " + parts.join(&"|") + " " + returned + " " + name(9));
+    print(a + b + c + d + e + f + g + h);
+    match "ThuFriSat".get(0..3) {
+        Some(day) => {
+            let i = churn(9);
+            print(day + " " + i);
+        }
+        None => print("none"),
+    }
+}

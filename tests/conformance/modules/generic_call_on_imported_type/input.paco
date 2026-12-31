@@ -1,0 +1,40 @@
+use q;
+use r;
+use s;
+
+fn duplicate<T: Clone>(t: &T) -> T { t.clone() }
+
+fn imported() {
+    let a = Some(q::A { n: 1 });
+    print(a.clone().is_some());
+    let mut v = Vec::new();
+    v.push(q::A { n: 4 });
+    let w = v.clone();
+    print(w[0].n);
+    print(duplicate(&q::A { n: 5 }).n);
+    let mut x = Vec::new();
+    x.push(r::A { n: 6 });
+    print(r::twice(&x));
+    print(r::here());
+}
+
+fn own_module() {
+    print(s::trees());
+    print(s::pairs());
+    print(s::ranges());
+    print(s::has());
+    let mut v = Vec::new();
+    v.push(s::Pair { a: 1, b: 2 });
+    let w = v.clone();
+    print(w[0].b);
+    let t = duplicate(&s::Tree::Leaf(4));
+    print(t.sum());
+    let mut r = Vec::new();
+    r.push(s::Span { n: 1 });
+    print(r.clone()[0].n);
+}
+
+fn main() {
+    imported();
+    own_module();
+}

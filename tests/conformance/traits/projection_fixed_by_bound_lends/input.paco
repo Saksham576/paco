@@ -1,0 +1,18 @@
+module main;
+
+/// The bound says `I::Item` is a borrow, so `next` can lend a field.
+struct Lender<I: Iter<Item = &i64>> {
+    inner: I,
+    held: i64,
+
+    fn next(&mut self) -> Option<I::Item> {
+        Some(&self.held)
+    }
+}
+
+fn main() {
+    let mut numbers = Vec::new();
+    numbers.push(1);
+    let lender = Lender { inner: numbers.iter(), held: 2 };
+    print(lender.count());
+}

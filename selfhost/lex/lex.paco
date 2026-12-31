@@ -4,15 +4,11 @@ use pacoc/diag;
 use pacoc/span;
 use stdlib::string;
 
+#[derive(Clone)]
 pub struct Token {
     pub kind: TokenKind,
     pub lexeme: string,
     pub span: span::Span,
-
-    // shortcut: #412, `#[derive(Clone)]` generates nothing in an imported module.
-    pub fn clone(&self) -> Token {
-        Token { kind: self.kind, lexeme: self.lexeme.clone(), span: self.span }
-    }
 }
 
 #[derive(Copy, Clone, Eq)]
@@ -37,7 +33,7 @@ pub fn lex_with_comments(
     reporter: &mut diag::Reporter,
 ) -> (Vec<Token>, Vec<Comment>) {
     let mut lexer = Lexer {
-        source: source.as_bytes(),
+        source: source.to_bytes(),
         file_id,
         reporter,
         tokens: Vec::new(),
@@ -229,8 +225,32 @@ struct Lexer {
             self.decimal_digits();
             self.check_no_trailing_separator(start);
         }
+        if self.at_exponent() {
+            kind = TokenKind::Float;
+            self.advance();
+            if let Some('+' | '-') = self.peek() {
+                self.advance();
+            }
+            self.decimal_digits();
+            self.check_no_trailing_separator(start);
+        }
 
         self.push(kind, start);
+    }
+
+    /// Whether an exponent (`e9`, `E+9`, `e-3`) comes next.
+    fn at_exponent(&self) -> bool {
+        let digits = match self.peek() {
+            Some('e' | 'E') => match self.peek_next() {
+                Some('+' | '-') => self.offset + 2,
+                _ => self.offset + 1,
+            },
+            _ => { return false; }
+        };
+        match char_at(&self.source, digits, self.source.len()) {
+            Some('0'..='9') => true,
+            _ => false,
+        }
     }
 
     fn decimal_digits(&mut self) {
@@ -328,7 +348,7 @@ struct Lexer {
         while !self.is_at_end() && self.peek() != Some('\n') {
             self.advance();
         }
-        let text = text_between(&self.source, start, self.offset).trim_end();
+        let text = text_between(&self.source, start, self.offset).trim_end().clone();
         let is_doc = text.starts_with(&"///") && !text.starts_with(&"////");
         let kind = if is_doc { CommentKind::Doc } else { CommentKind::Line };
         self.comments.push(Comment { kind, text, span: self.span_from(start) });

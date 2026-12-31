@@ -114,7 +114,16 @@ impl Signature for PatternShapes<'_> {
                 Pat::Literal(Literal::Bool(_), _) => {
                     return Shape::Closed(vec![constructor("true", 0, &heads), constructor("false", 0, &heads)]);
                 }
-                Pat::Literal(..) | Pat::Range { .. } => return Shape::Open,
+                Pat::Literal(Literal::Int(_), _) => return ints(&heads),
+                Pat::Literal(Literal::Char(_), _) => return Shape::Chars,
+                Pat::Literal(..) => return Shape::Open,
+                Pat::Range { start, .. } => {
+                    return if matches!(**start, Pat::Literal(Literal::Char(_), _)) {
+                        Shape::Chars
+                    } else {
+                        ints(&heads)
+                    };
+                }
                 Pat::Tuple(items, _) => return Shape::Closed(vec![constructor("", items.len(), &heads)]),
                 Pat::Enum { path, .. } | Pat::Struct { path, .. } => return self.named(path, &heads),
                 Pat::Ident(name, _) if name == "None" => return option(&heads),
@@ -167,6 +176,24 @@ impl PatternShapes<'_> {
             Item::Enum(declared) if declared.name == name => Some(declared),
             _ => None,
         })
+    }
+}
+
+/// `i8` when every integer in `heads` is one, so that arms can cover the whole
+/// type, and `i64` otherwise.
+fn ints(heads: &[&Pat]) -> Shape<Vec<Pat>> {
+    let fits = |pattern: &Pat| match pattern {
+        Pat::Literal(Literal::Int(value), _) => i8::try_from(*value).is_ok(),
+        _ => true,
+    };
+    let small = heads.iter().all(|head| match head {
+        Pat::Range { start, end, .. } => fits(start) && fits(end),
+        head => fits(head),
+    });
+    if small {
+        Shape::Ints { min: i8::MIN.into(), max: i8::MAX.into() }
+    } else {
+        Shape::Ints { min: i64::MIN.into(), max: i64::MAX.into() }
     }
 }
 

@@ -1,0 +1,16 @@
+module main;
+
+fn ignore<T>(x: Option<T>) {}
+
+fn main() {
+    None;
+    Ok(1);
+    ignore(None);
+    Vec::new().len();
+    match None {
+        Some(x) => {}
+        None => {}
+    }
+    (1, Vec::new());
+    ignore<i64>(None);
+}

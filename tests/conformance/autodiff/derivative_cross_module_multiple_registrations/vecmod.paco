@@ -46,7 +46,7 @@ methods<T: Numeric + Add + Copy, const D: int> T2<T, D> {
     }
 }
 
-pub struct SumPullback<T: Copy, const D: int> {
+pub struct SumPullback<T: Numeric + Add + Copy, const D: int> {
     len: i64,
     type Seed = T;
     type Gradients = T2<T, D>;
@@ -65,7 +65,7 @@ pub fn sum_derivative<T: Numeric + Add + Copy, const D: int>(t: T2<T, D>) -> (T,
     (t.sum(), SumPullback { len: t.v.len() })
 }
 
-pub struct AddPullback<T: Copy, const D: int> {
+pub struct AddPullback<T: Numeric + Add + Copy, const D: int> {
     type Seed = T2<T, D>;
     type Gradients = (T2<T, D>, T2<T, D>);
 

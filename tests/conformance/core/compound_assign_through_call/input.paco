@@ -1,0 +1,38 @@
+use stdlib::string;
+
+struct Total {
+    cents: i64,
+
+    fn add(&self, other: Total) -> Total {
+        Total { cents: self.cents + other.cents }
+    }
+}
+
+fn first(totals: &mut Vec<Total>) -> &mut Total {
+    print("first");
+    &mut totals[0]
+}
+
+fn main() {
+    let mut counts: Map<string, i64> = Map::new();
+    for word in "a b a".split(&" ") {
+        *counts.get_or_insert(word.clone(), 0) += 1;
+    }
+    match counts.get(&"a") {
+        Some(count) => print(count),
+        None => print("none"),
+    }
+
+    let mut totals: Vec<Total> = Vec::new();
+    totals.push(Total { cents: 1 });
+    *first(&mut totals) += Total { cents: 2 };
+    print(totals[0].cents);
+
+    let mut owed: Map<string, Total> = Map::new();
+    let name = "an" + "a";
+    *owed.get_or_insert(name, Total { cents: 5 }) += Total { cents: 2 };
+    match owed.get(&"ana") {
+        Some(total) => print(total.cents),
+        None => print("none"),
+    }
+}

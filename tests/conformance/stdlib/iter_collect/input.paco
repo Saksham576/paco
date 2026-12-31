@@ -3,16 +3,16 @@ module main;
 use stdlib::string;
 
 fn main() {
-    let words = "to be or not to be".split(&" ");
+    let words = "to be or not to be".split(&" ").collect<Vec<&string>>();
     let last = words.iter().map(|w| w.clone()).zip(1..100).collect<Map<string, i64>>();
     print(last.len());
     print(last.get(&"to"));
     print(words.iter().map(|w| w.len()).collect<Set<i64>>().len());
     print("añb".chars().collect<string>());
-    print(words.iter().collect<string>());
+    print(words.iter().map(|w| *w).collect<string>());
     let slice = (1..4).collect<[]i64>();
     print(slice.len());
     print(slice[2]);
-    let long: Vec<string> = words.into_iter().filter(|w| w.len() > 2).collect();
+    let long: Vec<string> = words.into_iter().filter(|w| w.len() > 2).map(|w| w.clone()).collect();
     print(long);
 }

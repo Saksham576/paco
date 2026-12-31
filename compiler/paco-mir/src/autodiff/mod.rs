@@ -173,7 +173,7 @@ fn map_rvalue(rvalue: &mut Rvalue, map: &dyn Fn(Local) -> Local) {
             map_operand(left, map);
             map_operand(right, map);
         }
-        Rvalue::Aggregate { fields, .. } | Rvalue::Math(_, fields) => {
+        Rvalue::Aggregate { fields, .. } | Rvalue::Math(_, fields) | Rvalue::Generator { args: fields, .. } => {
             fields.iter_mut().for_each(|field| map_operand(field, map))
         }
         Rvalue::Clone(place) | Rvalue::Ref { place, .. } | Rvalue::Discriminant(place) | Rvalue::SliceLen(place) => {
@@ -212,7 +212,9 @@ pub(crate) fn map_statement(statement: &mut Statement, map: &dyn Fn(Local) -> Lo
 
 pub(crate) fn map_terminator(terminator: &mut Terminator, map: &dyn Fn(Local) -> Local) {
     match terminator {
-        Terminator::SwitchInt { discriminant, .. } | Terminator::Return(discriminant) => map_operand(discriminant, map),
+        Terminator::SwitchInt { discriminant: operand, .. }
+        | Terminator::Return(operand)
+        | Terminator::Yield { value: operand, .. } => map_operand(operand, map),
         Terminator::Call { args, destination, .. } => {
             args.iter_mut().for_each(|arg| map_operand(arg, map));
             if let Some(place) = destination {

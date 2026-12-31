@@ -1,9 +1,23 @@
-error[PACO-E0371] input.paco:9:16: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
-error[PACO-E0371] input.paco:9:22: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
-error[PACO-E0371] input.paco:10:16: `Shape` cannot be passed to C by value; pass `*const Shape` or `*mut Shape`
+error[PACO-E0371] input.paco:26:16: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
+  note: give `P` a `#[repr(C)]` to pass it by value
+error[PACO-E0371] input.paco:26:22: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
+  note: give `P` a `#[repr(C)]` to pass it by value
+error[PACO-E0371] input.paco:27:17: `Outer` cannot be passed to C by value; pass `*const Outer` or `*mut Outer`
+  note: field `half` of `Outer` has type `f16`, which C doesn't take by value
+error[PACO-E0371] input.paco:28:18: `Packed` cannot be passed to C by value; pass `*const Packed` or `*mut Packed`
+  note: `Packed` is `packed` or has an `align(N)`, and C compilers disagree on how to pass such a struct
+error[PACO-E0371] input.paco:29:18: `Holder` cannot be passed to C by value; pass `*const Holder` or `*mut Holder`
+  note: `Aligned` is `packed` or has an `align(N)`, and C compilers disagree on how to pass such a struct
+error[PACO-E0371] input.paco:30:17: `Empty` cannot be passed to C by value; pass `*const Empty` or `*mut Empty`
+  note: `Empty` has no fields, and C has no empty struct
+error[PACO-E0371] input.paco:30:27: `NoItems` cannot be passed to C by value; pass `*const NoItems` or `*mut NoItems`
+  note: field `items` of `NoItems` has no elements, and C has no empty array
+error[PACO-E0371] input.paco:31:16: `Shape` cannot be passed to C by value; pass `*const Shape` or `*mut Shape`
   note: an enum without payloads passes by value once it has `#[repr(C)]` or an integer `#[repr]`
-error[PACO-E0371] input.paco:10:29: `string` cannot be passed to C by value; pass `*const string` or `*mut string`
-error[PACO-E0371] input.paco:10:43: `(i32, i32)` cannot be passed to C by value; pass `*const (i32, i32)` or `*mut (i32, i32)`
-error[PACO-E0371] input.paco:11:16: `f16` cannot be passed to C by value; pass `*const f16` or `*mut f16`
-error[PACO-E0371] input.paco:12:30: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
-error[PACO-E0371] input.paco:15:31: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
+error[PACO-E0371] input.paco:31:29: `string` cannot be passed to C by value; pass `*const string` or `*mut string`
+error[PACO-E0371] input.paco:31:43: `(i32, i32)` cannot be passed to C by value; pass `*const (i32, i32)` or `*mut (i32, i32)`
+error[PACO-E0371] input.paco:32:16: `f16` cannot be passed to C by value; pass `*const f16` or `*mut f16`
+error[PACO-E0371] input.paco:33:30: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
+  note: give `P` a `#[repr(C)]` to pass it by value
+error[PACO-E0371] input.paco:36:31: `P` cannot be passed to C by value; pass `*const P` or `*mut P`
+  note: give `P` a `#[repr(C)]` to pass it by value

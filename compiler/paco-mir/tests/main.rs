@@ -1,5 +1,6 @@
 mod autodiff_activity;
 mod build_profile;
+mod c_struct_abi;
 mod comptime_lowering;
 mod const_items;
 mod lower_channel;

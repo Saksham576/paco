@@ -1,0 +1,23 @@
+struct Point { x: i64 }
+
+struct Two<T> { a: T, b: T }
+
+fn add_one(n: i64) -> i64 { n + 1 }
+
+fn second<T>(a: T, b: T) -> T { b }
+
+fn argument<T>(value: T) -> i64 { add_one(value) }
+
+fn result<T>(value: T) {
+    second(value, "x");
+}
+
+fn field<T>(value: T) -> Point { Point { x: value } }
+
+fn fields<T>(value: T) {
+    Two { a: value, b: 1 };
+}
+
+fn main() {
+    print(argument("text"));
+}

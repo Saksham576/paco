@@ -1,0 +1,5 @@
+error[PACO-E0368] input.paco:5:9: `methods &i64` cannot implement a trait
+  note: a block names a type, not a borrow of it: a `&T` already has the methods of `T`
+error[PACO-E0368] input.paco:11:12: `methods &mut Vec<E>` cannot implement a trait
+  note: a block names a type, not a borrow of it: a `&T` already has the methods of `T`
+

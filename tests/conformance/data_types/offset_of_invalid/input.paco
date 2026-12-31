@@ -1,0 +1,18 @@
+module main;
+
+struct Header { tag: u8, len: u32 }
+
+enum Kind { File, Dir }
+
+const BAD: i64 = offset_of<Header>(size);
+
+fn main() {
+    print(offset_of<Header>(width));
+    print(offset_of<Kind>(File));
+    print(offset_of<Header>());
+    print(offset_of<Header>(1 + 2));
+    print(size_of<Header>(1));
+    print(size_of());
+    print(size_of<Header, Kind>());
+    print(align_of<Missing>());
+}

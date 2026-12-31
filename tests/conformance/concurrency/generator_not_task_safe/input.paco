@@ -1,0 +1,33 @@
+module main;
+
+iter fn fibonacci() -> i64 {
+    let mut a = 0;
+    let mut b = 1;
+    loop {
+        yield a;
+        let next = a + b;
+        a = b;
+        b = next;
+    }
+}
+
+iter fn own() -> &i64 {
+    let x = 1;
+    yield &x;
+}
+
+fn consume(g: Generator<i64>) {
+    let mut g = g;
+    print(g.next());
+}
+
+fn consume_lent(g: LendingGenerator<&i64>) {
+    for x in g {
+        print(*x);
+    }
+}
+
+fn main() {
+    let _ = (spawn consume(fibonacci())).join();
+    let _ = (spawn consume_lent(own())).join();
+}

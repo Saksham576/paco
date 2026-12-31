@@ -1,0 +1,17 @@
+use shapes;
+
+struct Tile {
+    size: i64,
+
+    const WIDTH: i64 = 8;
+}
+
+fn main() {
+    print(shapes::HIDDEN);
+    print(shapes::Point::SECRET);
+    print(shapes::Point::LIMIT);
+    print(Tile::WIDTH());
+    print(Tile::HEIGHT);
+    let name: string = Tile::WIDTH;
+    print(name);
+}

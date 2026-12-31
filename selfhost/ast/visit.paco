@@ -203,6 +203,12 @@ pub fn walk_expr<V: Visit>(visitor: &mut V, expr: &Expr) {
                 visitor.visit_expr(item);
             }
         }
+        Expr::Array(items, _) => {
+            for item in items {
+                visitor.visit_expr(item);
+            }
+        }
+        Expr::ArrayRepeat { value, .. } => visitor.visit_expr(value),
         Expr::Try { expr, .. } => visitor.visit_expr(expr),
         Expr::Cast { expr, .. } => visitor.visit_expr(expr),
     }
@@ -256,7 +262,7 @@ struct TySplices {
         match ty {
             Ty::Splice(inner, _) => self.found.push(inner),
             Ty::Generic { args, .. } => self.tys(args),
-            Ty::Tuple(items, _) => self.tys(items),
+            Ty::Tuple(items, _) | Ty::Array(items, _) => self.tys(items),
             Ty::AssocBinding(_, inner, _) => self.ty(inner),
             Ty::Slice(inner, _) => self.ty(inner),
             Ty::Borrow { ty: inner, .. } => self.ty(inner),

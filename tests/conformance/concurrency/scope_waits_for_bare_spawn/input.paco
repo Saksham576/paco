@@ -1,0 +1,11 @@
+use stdlib::time;
+
+fn main() {
+    scope(|s| {
+        let _ = spawn {
+            time::sleep(time::Duration::millis(20 as u64));
+            print("bare")
+        };
+    });
+    print("after");
+}
