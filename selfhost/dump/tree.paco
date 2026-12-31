@@ -56,6 +56,11 @@ struct Dump {
         self.out.push_str(value);
     }
 
+    fn place(&mut self, name: string, span: span::Span) {
+        self.word(name, "");
+        push_range(&mut self.out, span.start(), span.end());
+    }
+
     fn text(&mut self, name: string, value: &string) {
         self.word(name, "");
         push_quoted(&mut self.out, value, '"');
@@ -136,6 +141,13 @@ struct Dump {
                 self.open(field, "AttributeArg::AssignLiteral", *span);
                 self.text("key", key);
                 self.literal(literal);
+            }
+            ast::AttributeArg::Call(name, args, span) => {
+                self.open(field, "AttributeArg::Call", *span);
+                self.text("name", name);
+                for arg in args {
+                    self.attribute_arg("args", arg);
+                }
             }
         }
         self.close();
@@ -253,6 +265,7 @@ struct Dump {
         self.open(field, "StructDecl", decl.span);
         self.text("name", &decl.name);
         self.flag("pub", decl.is_pub);
+        self.flag("union", decl.is_union);
         self.generics(&decl.generics);
         self.fields(&decl.fields);
         self.members(&decl.fns, &decl.consts, &decl.assoc_types);
@@ -318,6 +331,7 @@ struct Dump {
             self.ty("trait_ref", ty);
         }
         self.members(&block.fns, &block.consts, &block.assoc_types);
+        self.attributes(&block.attrs);
         self.close();
     }
 
@@ -341,6 +355,7 @@ struct Dump {
         self.flag("pub", decl.is_pub);
         self.ty("ty", &decl.ty);
         self.expr("value", &decl.value);
+        self.attributes(&decl.attrs);
         self.close();
     }
 
@@ -386,6 +401,15 @@ struct Dump {
         }
     }
 
+    fn arg_names(&mut self, names: &Vec<ast::ArgName>) {
+        for name in names {
+            self.open("names", "ArgName", name.span);
+            self.word("index", name.index.to_string());
+            self.text("name", &name.name);
+            self.close();
+        }
+    }
+
     fn match_arm(&mut self, field: string, arm: &ast::MatchArm) {
         self.open(field, "MatchArm", arm.span);
         self.pat("pattern", &arm.pattern);
@@ -398,6 +422,9 @@ struct Dump {
 
     fn select_arm(&mut self, field: string, arm: &ast::SelectArm) {
         self.open(field, "SelectArm", arm.span);
+        if let Some(binding) = &arm.binding {
+            self.pat("binding", binding);
+        }
         self.expr("operation", &arm.operation);
         self.block("body", &arm.body);
         self.close();
@@ -442,24 +469,30 @@ struct Dump {
                     self.match_arm("arms", arm);
                 }
             }
-            ast::Expr::Call { callee, type_args, args, span } => {
+            ast::Expr::Call { callee, type_args, args, names, span } => {
                 self.open(field, "Expr::Call", *span);
                 self.expr("callee", callee);
                 self.tys("type_args", type_args);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
-            ast::Expr::MethodCall { receiver, method, type_args, args, span } => {
+            ast::Expr::MethodCall { receiver, method, name_span, type_args, args, names, span } => {
                 self.open(field, "Expr::MethodCall", *span);
                 self.text("method", method);
+                self.place("name_span", *name_span);
                 self.expr("receiver", receiver);
                 self.tys("type_args", type_args);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
-            ast::Expr::AssociatedCall { ty, function, args, span } => {
+            ast::Expr::AssociatedCall { ty, function, name_span, args, names, called, span } => {
                 self.open(field, "Expr::AssociatedCall", *span);
                 self.text("function", function);
+                self.place("name_span", *name_span);
+                self.flag("called", *called);
                 self.ty("ty", ty);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
             ast::Expr::Binary { op, left, right, span } => {
                 self.open(field, "Expr::Binary", *span);
@@ -578,6 +611,15 @@ struct Dump {
                 self.open(field, "Expr::Tuple", *span);
                 self.exprs("items", items);
             }
+            ast::Expr::Array(items, span) => {
+                self.open(field, "Expr::Array", *span);
+                self.exprs("items", items);
+            }
+            ast::Expr::ArrayRepeat { value, len, span } => {
+                self.open(field, "Expr::ArrayRepeat", *span);
+                self.expr("value", value);
+                self.ty("len", len);
+            }
         }
         self.close();
     }
@@ -669,6 +711,10 @@ struct Dump {
                 self.open(field, "Ty::Slice", *span);
                 self.ty("ty", ty);
             }
+            ast::Ty::Array(items, span) => {
+                self.open(field, "Ty::Array", *span);
+                self.tys("items", items);
+            }
             ast::Ty::Borrow { mutable, lifetime, ty, span } => {
                 self.open(field, "Ty::Borrow", *span);
                 self.flag("mut", *mutable);
@@ -682,9 +728,10 @@ struct Dump {
                 self.flag("mut", *mutable);
                 self.ty("ty", ty);
             }
-            ast::Ty::Dyn { trait_path, span } => {
+            ast::Ty::Dyn { trait_path, args, span } => {
                 self.open(field, "Ty::Dyn", *span);
                 self.path("trait_path", trait_path);
+                self.tys("args", args);
             }
             ast::Ty::Fn { params, return_ty, extern_abi, is_unsafe, is_move, span } => {
                 self.open(field, "Ty::Fn", *span);

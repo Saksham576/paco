@@ -85,9 +85,9 @@ pub fn literal_text(literal: &string, delimiter: char) -> string {
         return "";
     }
     let mut at = 1;
-    while let Some(ch) = char_at(&text, at, end) {
+    while let Some(ch) = char_at(text, at, end) {
         if ch == '\\' {
-            let escape = read_escape(&text, at, end, delimiter);
+            let escape = read_escape(text, at, end, delimiter);
             at += escape.len;
             if let Ok(value) = escape.value {
                 decoded.push(value);
@@ -126,7 +126,7 @@ pub fn text_between(text: &[]u8, start: i64, end: i64) -> string {
 /// The character with the code point `code`, or `None` for a surrogate or a
 /// value past U+10FFFF.
 fn char_from_code(code: i64) -> Option<char> {
-    let mut bytes = "\u{10000}".as_bytes();
+    let mut bytes = "\u{10000}".to_bytes();
     let mut len = 0;
     if code < 128 {
         return Some(code as u8 as char);

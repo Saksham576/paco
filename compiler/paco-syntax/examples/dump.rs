@@ -8,9 +8,9 @@ use paco_diag::Reporter;
 use paco_span::{SourceMap, Span};
 use paco_syntax::{
     ast::{
-        AssocTypeDecl, Attribute, AttributeArg, Block, ConstDecl, EnumDecl, EnumVariant, Expr, ExternBlock, FieldDecl,
-        FnDecl, FnSignature, GenericParam, GenericParamKind, Item, Literal, MatchArm, MethodsBlock, Module, Param, Pat,
-        QuoteBody, SelectArm, Stmt, StructDecl, TraitDecl, Ty, UseDecl, UsePathKind, VariantFields,
+        ArgName, AssocTypeDecl, Attribute, AttributeArg, Block, ConstDecl, EnumDecl, EnumVariant, Expr, ExternBlock,
+        FieldDecl, FnDecl, FnSignature, GenericParam, GenericParamKind, Item, Literal, MatchArm, MethodsBlock, Module,
+        Param, Pat, QuoteBody, SelectArm, Stmt, StructDecl, TraitDecl, Ty, UseDecl, UsePathKind, VariantFields,
     },
     lex::{Token, lex},
     parse::parse_module,
@@ -146,6 +146,10 @@ impl Dump {
         self.out.push_str(value);
     }
 
+    fn place(&mut self, name: &str, span: Span) {
+        self.word(name, &format!("{}..{}", span.start(), span.end()));
+    }
+
     fn text(&mut self, name: &str, value: &str) {
         self.word(name, "");
         quote(&mut self.out, value, '"');
@@ -223,6 +227,13 @@ impl Dump {
                 self.open(field, "AttributeArg::AssignLiteral", *span);
                 self.text("key", key);
                 self.literal(literal);
+            }
+            AttributeArg::Call(name, args, span) => {
+                self.open(field, "AttributeArg::Call", *span);
+                self.text("name", name);
+                for arg in args {
+                    self.attribute_arg("args", arg);
+                }
             }
         }
         self.close();
@@ -340,6 +351,7 @@ impl Dump {
         self.open(field, "StructDecl", decl.span);
         self.text("name", &decl.name);
         self.flag("pub", decl.is_pub);
+        self.flag("union", decl.is_union);
         self.generics(&decl.generics);
         self.fields(&decl.fields);
         self.members(&decl.methods, &decl.consts, &decl.assoc_types);
@@ -405,6 +417,7 @@ impl Dump {
             self.ty("trait_ref", ty);
         }
         self.members(&block.methods, &block.consts, &block.assoc_types);
+        self.attributes(&block.attrs);
         self.close();
     }
 
@@ -430,6 +443,7 @@ impl Dump {
         self.flag("pub", decl.is_pub);
         self.ty("ty", &decl.ty);
         self.expr("value", &decl.value);
+        self.attributes(&decl.attrs);
         self.close();
     }
 
@@ -475,6 +489,15 @@ impl Dump {
         }
     }
 
+    fn arg_names(&mut self, names: &[ArgName]) {
+        for name in names {
+            self.open("names", "ArgName", name.span);
+            self.word("index", &name.index.to_string());
+            self.text("name", &name.name);
+            self.close();
+        }
+    }
+
     fn match_arm(&mut self, field: &str, arm: &MatchArm) {
         self.open(field, "MatchArm", arm.span);
         self.pat("pattern", &arm.pattern);
@@ -487,6 +510,9 @@ impl Dump {
 
     fn select_arm(&mut self, field: &str, arm: &SelectArm) {
         self.open(field, "SelectArm", arm.span);
+        if let Some(binding) = &arm.binding {
+            self.pat("binding", binding);
+        }
         self.expr("operation", &arm.operation);
         self.block("body", &arm.body);
         self.close();
@@ -532,24 +558,30 @@ impl Dump {
                     self.match_arm("arms", arm);
                 }
             }
-            Expr::Call { callee, type_args, args, span } => {
+            Expr::Call { callee, type_args, args, names, span } => {
                 self.open(field, "Expr::Call", *span);
                 self.expr("callee", callee);
                 self.tys("type_args", type_args);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
-            Expr::MethodCall { receiver, method, type_args, args, span } => {
+            Expr::MethodCall { receiver, method, name_span, type_args, args, names, span } => {
                 self.open(field, "Expr::MethodCall", *span);
                 self.text("method", method);
+                self.place("name_span", *name_span);
                 self.expr("receiver", receiver);
                 self.tys("type_args", type_args);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
-            Expr::AssociatedCall { ty, function, args, span } => {
+            Expr::AssociatedCall { ty, function, name_span, args, names, called, span } => {
                 self.open(field, "Expr::AssociatedCall", *span);
                 self.text("function", function);
+                self.place("name_span", *name_span);
+                self.flag("called", *called);
                 self.ty("ty", ty);
                 self.exprs("args", args);
+                self.arg_names(names);
             }
             Expr::Binary { op, left, right, span } => {
                 self.open(field, "Expr::Binary", *span);
@@ -668,6 +700,15 @@ impl Dump {
                 self.open(field, "Expr::Tuple", *span);
                 self.exprs("items", items);
             }
+            Expr::Array(items, span) => {
+                self.open(field, "Expr::Array", *span);
+                self.exprs("items", items);
+            }
+            Expr::ArrayRepeat { value, len, span } => {
+                self.open(field, "Expr::ArrayRepeat", *span);
+                self.expr("value", value);
+                self.ty("len", len);
+            }
         }
         self.close();
     }
@@ -759,6 +800,10 @@ impl Dump {
                 self.open(field, "Ty::Slice", *span);
                 self.ty("ty", ty);
             }
+            Ty::Array(items, span) => {
+                self.open(field, "Ty::Array", *span);
+                self.tys("items", items);
+            }
             Ty::Borrow { mutable, lifetime, ty, span } => {
                 self.open(field, "Ty::Borrow", *span);
                 self.flag("mut", *mutable);
@@ -772,9 +817,10 @@ impl Dump {
                 self.flag("mut", *mutable);
                 self.ty("ty", ty);
             }
-            Ty::Dyn { trait_path, span } => {
+            Ty::Dyn { trait_path, args, span } => {
                 self.open(field, "Ty::Dyn", *span);
                 self.path("trait_path", trait_path);
+                self.tys("args", args);
             }
             Ty::Fn { params, return_ty, extern_abi, is_unsafe, is_move, span } => {
                 self.open(field, "Ty::Fn", *span);
