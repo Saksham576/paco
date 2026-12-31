@@ -54,6 +54,7 @@ paco check <file>           parse + types + borrow check, no codegen
 paco test [path]            run #[test] functions
 paco test --bench [path]    run #[bench] functions instead, one at a time
 paco fmt <file> [--write]   canonical formatter (non-negotiable)
+paco lsp                    language server over stdin/stdout, started by an editor
 paco clean [file]           wipe build artifacts
 paco clean --cache          empty the build cache
 paco --version              print the version (compiler, runtime and stdlib share it)
@@ -137,7 +138,7 @@ diagnostic, or a `stdlib` module because it happens to be useful for one type.
   modules and call sites stay qualified.
 ## 5. Compiler-enforced diagnostics
 
-`paco check` and the future LSP run these checks. Every diagnostic carries a
+`paco check` and `paco lsp` run these checks. Every diagnostic carries a
 stable `PACO-` code; the ones the compiler emits today are:
 
 Ownership and borrowing (`paco-borrow`):

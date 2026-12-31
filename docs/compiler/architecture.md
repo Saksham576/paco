@@ -157,7 +157,9 @@ compiler/
 │       ├── build.rs           # `paco build` / `--release`
 │       ├── check.rs           # `paco check`
 │       ├── test.rs            # `paco test`
-│       └── fmt.rs             # `paco fmt`
+│       ├── fmt.rs             # `paco fmt`
+│       ├── analysis.rs        # a program as an editor asks about it (§18.2)
+│       └── lsp.rs             # `paco lsp`
 ├── paco-span/                 # SourceMap, Span, FileId; shared by every crate
 ├── paco-diag/                 # Diagnostic, Severity, Reporter; ariadne adapter
 ├── paco-syntax/               # tokens + AST + parser (kept together; §5–§7)
@@ -201,7 +203,7 @@ Three rules govern this layout:
 **Output:** a flat `Vec<Token>` carrying spans.
 
 The lexer is hand-written and decoupled from the parser, so that tooling
-(formatter, future LSP) can tokenize without parsing.
+(formatter, language server) can tokenize without parsing.
 
 Tokens cover the categories listed in `docs/grammar/tokens.md`. Two lexical
 subtleties matter to the architecture:
@@ -243,6 +245,10 @@ The parser implements the grammar in `docs/grammar/grammar.ebnf`. It is
 skipping tokens until it finds the next item keyword at the same brace depth.
 Inside an item, statement boundaries (newlines that follow a complete
 expression, or `}`) are the resync points.
+
+`parse_module` still fails when it found an error. `parse_module_recovering`, for the
+language server, always returns a module: without the statement, member or item that
+had the error, and with everything around it.
 
 **Span fidelity.** Every AST node MUST carry a `Span`. Spans are byte ranges in
 the source; the `SourceMap` in `paco-span` resolves them to (file, line,
@@ -1137,13 +1143,30 @@ The whole-program cache is the first level of incrementality. The query system
 below is the second.
 
 The query system is **not** in Phase 0–7. It is added in Phase 11 (tooling),
-alongside the LSP. Adding it early would couple the compiler to a complex
+after the language server. Adding it early would couple the compiler to a complex
 abstraction before its shape is known. Adding it late, against an already
 modular set of phase crates, is straightforward.
 
 > Phase crates are written today as pure functions over their inputs even when
 > the driver does not yet memoize them. That discipline costs nothing now and
 > makes the query migration nearly mechanical later.
+
+### 18.2 Analysis for editors
+
+`analysis::analyze` runs the passes of `paco check` for `paco lsp`, on the same loader,
+with three differences: the text of an open document wins over the file on disk, a
+statement or an import with an error is left out instead of ending the analysis, and
+the passes after an error still run, in silence, for what they find out about the rest.
+
+Its result has the diagnostics and an `Index`: every definition, every use of one with
+its byte range, and the type of every expression. A request is a lookup in it, so an
+editor never gets another answer than the compiler's. `Workspace` keeps one analysis for
+each program, which is the entry file's, a test file's, or a module no program imports,
+and forgets them all on a change. Diagnostics are computed 150 ms after the last change.
+
+A rename is checked, not predicted: the project is analysed again with the edits made in
+memory, and the rename is refused when there are more errors than before or when the
+renamed definition isn't used in exactly the edited places.
 
 ---
 

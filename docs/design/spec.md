@@ -2876,7 +2876,13 @@ cannot declare them (`PACO-E0379`). They remain free after a dot or a path.
   or one topic. The text (`docs/guide/`) is part of the compiler, so it always
   describes the version that prints it. `paco new` writes an `AGENTS.md` that points
   to it, and never replaces one.
-- `--json` — every command except `paco run` prints JSON Lines for tools: a
+- `paco lsp` — a language server over standard input and output, for any editor with
+  the Language Server Protocol. It reports what `paco check` reports, for the text in
+  the editor instead of the file on disk, and answers hover, definition, references,
+  rename, document symbols, formatting and quick fixes. A file with a syntax error
+  still answers for the rest of its code. A rename that would change what a name
+  means, or stop the program from compiling, is refused. The server writes no file.
+- `--json` — every command except `paco run` and `paco lsp` prints JSON Lines for tools: a
   header, one object per diagnostic, test or other result, and a final `result`.
   The schema is versioned; `docs/compiler/architecture.md` §17.3 describes it.
 - `--deny-warnings` — `paco check`, `build`, `run` and `test` print the warnings and
