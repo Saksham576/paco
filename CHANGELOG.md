@@ -10,6 +10,11 @@ prints it.
 
 ### Fixed
 
+- A type mismatch in an argument is reported at the argument, and not at the start of the
+  call ([#630](https://github.com/pacolang/paco/issues/630)).
+- `paco explain E0302` covers every type mismatch, and not only patterns. Indexing a `Map`
+  suggests `get` or `insert`, and an array where a `Vec` is expected suggests `collect`
+  ([#631](https://github.com/pacolang/paco/issues/631)).
 - `paco build script` and `paco clean script`, with a source file that has no
   extension, refuse to run. They wrote the executable over the source and deleted it
   ([#616](https://github.com/pacolang/paco/issues/616)).
