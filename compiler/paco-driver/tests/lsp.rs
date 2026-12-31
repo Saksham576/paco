@@ -414,3 +414,184 @@ fn a_request_that_makes_no_sense_is_an_error_and_the_server_goes_on() {
     assert_ne!(client.at("textDocument/hover", &geo.file("main.paco"), (5, 20)), Value::Null);
     client.finish();
 }
+
+/// What is offered at the `|` of `source`, in the open document `file`.
+fn offered(client: &mut Client, file: &Path, source: &str) -> Vec<Value> {
+    let at = source.find('|').expect("the source has a cursor");
+    let text = format!("{}{}", &source[..at], &source[at + 1..]);
+    client.change(file, &text);
+    let line = source[..at].matches('\n').count();
+    let column = at - source[..at].rfind('\n').map_or(0, |end| end + 1);
+    let position = json!({"line": line, "character": column});
+    let params = json!({"textDocument": {"uri": uri(file)}, "position": position});
+    client.ask("textDocument/completion", params).as_array().expect("a list of items").clone()
+}
+
+fn labels(items: &[Value]) -> Vec<&str> {
+    items.iter().map(|item| item["label"].as_str().expect("a label")).collect()
+}
+
+/// The labels offered at the `|` of the body of a function, after `items`.
+fn labels_in(items: &str, body: &str) -> Vec<String> {
+    let geo = Geo::new();
+    let mut client = Client::start(geo.root.path());
+    let source = format!("module geo;\n\nuse geo/shape;\n\n{items}\n\nfn main() {{\n{body}\n}}\n");
+    let found = offered(&mut client, &geo.file("main.paco"), &source);
+    client.finish();
+    labels(&found).into_iter().map(str::to_string).collect()
+}
+
+const POINT: &str = "struct Point {\n    x: i64,\n    y: i64,\n\n    fn sum(&self) -> i64 { self.x + self.y }\n    fn origin() -> Point { Point { x: 0, y: 0 } }\n}";
+const SHAPE: &str = "enum Shape { Dot, Circle(f64), Pair(i64, i64), Box { w: f64, h: f64 } }";
+
+#[test]
+fn completion_after_a_dot_offers_the_fields_and_methods_of_the_value() {
+    for body in [
+        "    let p = Point::origin();\n    p.|\n    print(1);",
+        "    let p = Point::origin();\n    print(p.|",
+        "    let p = Point::origin();\n    if p.|\n    print(1);",
+        "    let p = Point::origin();\n    let n = 1 + p.s|um();",
+        "    let p = Point::origin();\n    print(\n        p.|\n    );",
+    ] {
+        assert_eq!(labels_in(POINT, body), ["sum", "x", "y"], "{body}");
+    }
+    let of_vec = labels_in("", "    let mut v = Vec::new();\n    v.push(1);\n    v.|");
+    assert!(["push", "len", "sort"].iter().all(|name| of_vec.iter().any(|found| found == name)), "{of_vec:?}");
+}
+
+#[test]
+fn completion_offers_the_methods_of_the_traits_a_value_satisfies() {
+    let area = "trait Area {\n    fn area(&self) -> f64;\n    fn twice(&self) -> f64 { self.area() * 2.0 }\n}\nstruct Square {\n    side: f64,\n    fn area(&self) -> f64 { self.side }\n}\nfn show<T: Area>(t: &T) {}";
+    assert_eq!(labels_in(area, "    let s = Square { side: 1.0 };\n    s.|"), ["area", "side", "twice"]);
+    let generic = area.replace("{}", "{ t.| }");
+    assert_eq!(labels_in(&generic, ""), ["area", "twice"]);
+}
+
+#[test]
+fn completion_after_two_colons_offers_what_the_module_or_the_type_has() {
+    let geo = Geo::new();
+    geo.write(
+        "shape/shape.paco",
+        "module shape;\n\n/// Area of a rectangle.\npub fn area(w: i64, h: i64) -> i64 { hidden(w) * h }\n\nfn hidden(n: i64) -> i64 { n }\n",
+    );
+    let mut client = Client::start(geo.root.path());
+    let source = "module geo;\n\nuse geo/shape;\n\nfn main() {\n    let a = shape::|\n    print(a);\n}\n";
+    let items = offered(&mut client, &geo.file("main.paco"), source);
+    assert_eq!(labels(&items), ["area"]);
+    assert_eq!(items[0]["detail"], "pub fn area(w: i64, h: i64) -> i64");
+    assert_eq!(items[0]["kind"], 3);
+
+    // The documentation comes when the client asks for the item.
+    assert_eq!(items[0].get("documentation"), None);
+    let resolved = client.ask("completionItem/resolve", items[0].clone());
+    assert_eq!(resolved["documentation"]["value"], "Area of a rectangle.");
+    client.finish();
+
+    assert_eq!(labels_in(SHAPE, "    let s = Shape::|"), ["Box", "Circle", "Dot", "Pair"]);
+    assert_eq!(labels_in(POINT, "    let p = Point::|\n    print(1);"), ["origin"]);
+}
+
+#[test]
+fn completion_in_an_expression_offers_what_is_in_scope() {
+    let body = "    let before = 1;\n    { let inside = 2; }\n    let n = be|\n    let after = 3;";
+    let found = labels_in(POINT, body);
+    let has = |name: &str| found.iter().any(|found| found == name);
+    for name in ["before", "main", "Point", "shape", "Vec", "print", "Some", "match"] {
+        assert!(has(name), "{name} should be offered: {found:?}");
+    }
+    for name in ["inside", "after", "n", "let"] {
+        assert!(!has(name), "{name} should not be offered");
+    }
+}
+
+#[test]
+fn completion_in_a_pattern_offers_the_variants_no_arm_covers() {
+    let items = format!(
+        "{SHAPE}\nfn show(s: &Shape) {{\n    match s {{\n        Shape::Circle(r) => print(r),\n        Shape::Pair(1, _) => print(1),\n        |\n    }}\n}}"
+    );
+    assert_eq!(labels_in(&items, ""), ["Shape::Dot", "Shape::Pair", "Shape::Box"]);
+    assert_eq!(labels_in("", "    let found = Some(1);\n    match found { None => print(0), | }"), ["Some"]);
+}
+
+#[test]
+fn completion_in_a_struct_literal_offers_the_missing_fields() {
+    assert_eq!(labels_in(POINT, "    let p = Point { | };"), ["x", "y"]);
+    assert_eq!(labels_in(POINT, "    let p = Point { y: 1, |"), ["x"]);
+}
+
+#[test]
+fn completion_adds_the_use_of_a_module_that_is_not_imported() {
+    let geo = Geo::new();
+    let mut client = Client::start(geo.root.path());
+    let main = geo.file("main.paco");
+    let items = offered(&mut client, &main, "module geo;\n\nuse stdlib::io;\n\nfn main() {\n    let a = sh|\n}\n");
+    let find = |name: &str| items.iter().find(|item| item["label"] == name).expect("it is offered");
+    let place = range(2, 15, 15);
+    assert_eq!(find("shape")["additionalTextEdits"], json!([{"range": place, "newText": "\nuse geo/shape;"}]));
+    assert_eq!(find("string")["additionalTextEdits"], json!([{"range": place, "newText": "\nuse stdlib::string;"}]));
+    assert_eq!(find("io").get("additionalTextEdits"), None);
+    client.finish();
+}
+
+#[test]
+fn completion_never_offers_a_private_name_of_another_module() {
+    let geo = Geo::new();
+    geo.write(
+        "shape/shape.paco",
+        "module shape;\n\npub struct Rect {\n    pub w: i64,\n    h: i64,\n\n    pub fn new() -> Rect { Rect { w: 1, h: 1 } }\n    pub fn area(&self) -> i64 { self.w * self.h }\n    fn grow(&self) -> i64 { self.w }\n    fn secret() -> i64 { 1 }\n}\n",
+    );
+    let main = geo.file("main.paco");
+    let mut client = Client::start(geo.root.path());
+    let mut at = |body: &str| {
+        let source = format!("module geo;\n\nuse geo/shape;\n\nfn main() {{\n    {body}\n}}\n");
+        labels(&offered(&mut client, &main, &source)).into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(at("let r = shape::Rect::new();\n    r.|"), ["area", "w"]);
+    assert_eq!(at("let r = shape::Rect::|"), ["new"]);
+    assert_eq!(at("let r = shape::Rect { | };"), ["w"]);
+    client.finish();
+}
+
+#[test]
+fn completion_survives_an_error_somewhere_else() {
+    let broken = format!("{POINT}\nfn broken(n: Missing) -> i64 {{ let x = ; n + }}\nfn wrong() -> i64 {{ \"text\" }}");
+    assert_eq!(labels_in(&broken, "    let p = Point::origin();\n    p.|\n    let q = (1;"), ["sum", "x", "y"]);
+}
+
+#[test]
+fn completion_offers_nothing_in_a_comment_a_string_or_a_new_name() {
+    for body in ["    // a.|", "    print(\"a.|\");", "    let na|"] {
+        assert_eq!(labels_in(POINT, body), [""; 0], "{body}");
+    }
+}
+
+/// The target is 100 ms with a release build. The limit is three times that,
+/// and more for a build without optimizations, which is four times slower.
+#[test]
+fn completion_in_a_program_of_4000_functions_is_fast() {
+    let geo = Geo::new();
+    let main = geo.file("main.paco");
+    let mut source = format!("module geo;\n\n{POINT}\n");
+    for n in 0..4000 {
+        source.push_str(&format!(
+            "fn f{n}(n: i64) -> i64 {{\n    let twice = n * 2;\n    if twice > {n} {{ twice }} else {{ n }}\n}}\n"
+        ));
+    }
+    source.push_str("fn main() {\n    let p = Point::origin();\n    p.|\n}\n");
+    let mut client = Client::start(geo.root.path());
+    let mut times: Vec<_> = (0..3)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            assert_eq!(labels(&offered(&mut client, &main, &source)), ["sum", "x", "y"]);
+            let elapsed = start.elapsed();
+            // The analysis for the diagnostics isn't part of the next one.
+            client.diagnostics(&main);
+            elapsed
+        })
+        .collect();
+    times.sort();
+    println!("completion in 4,000 functions: {:.1} ms", times[1].as_secs_f64() * 1000.0);
+    let limit = if cfg!(debug_assertions) { 2400 } else { 300 };
+    assert!(times[1].as_millis() < limit, "{times:?}");
+    client.finish();
+}

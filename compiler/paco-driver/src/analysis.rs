@@ -7,6 +7,8 @@
 //! instead of ending the analysis, and the passes after an error still run, in
 //! silence, for what they find out about the rest.
 
+pub(crate) mod complete;
+mod cursor;
 mod index;
 pub(crate) mod workspace;
 
@@ -17,8 +19,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use paco_diag::{Diagnostic, Reporter};
-use paco_span::SourceMap;
-use paco_syntax::ast::Module;
+use paco_span::{FileId, SourceMap};
+use paco_syntax::ast::{FnDecl, Module, MutVisit, Ty};
+use paco_types::offered::Offered;
 
 use super::{
     CheckedProgram, ParsedFile, apply_stdlib_method_hint, apply_tensor_missing_library_hint, check_compiler_version,
@@ -74,11 +77,23 @@ pub(crate) struct Analysis {
     /// In the order `paco check` finds them.
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) index: Index,
+    /// The fields and methods of the value before the cursor of an editor.
+    pub(crate) offered: Vec<Offered>,
 }
 
 /// Analyses the program `file` is the entry of, with its tests when it is a
 /// test file. `Err` is what stops even that, such as a file that can't be read.
 pub(crate) fn analyze(file: &Path, open: &OpenFiles) -> Result<Analysis, String> {
+    analyze_near(file, open, None)
+}
+
+/// Where an editor's cursor is: a file by its canonical path, and a byte.
+pub(crate) type Near<'a> = Option<(&'a Path, usize)>;
+
+/// With `near`, finds out only what can be written there. The bodies of the
+/// other functions are left empty, no module but the entry is checked, and
+/// the diagnostics mean nothing.
+pub(crate) fn analyze_near(file: &Path, open: &OpenFiles, near: Near<'_>) -> Result<Analysis, String> {
     struct Running(Option<OpenFiles>);
     impl Drop for Running {
         fn drop(&mut self) {
@@ -89,7 +104,7 @@ pub(crate) fn analyze(file: &Path, open: &OpenFiles) -> Result<Analysis, String>
     let mut sources = SourceMap::new();
     let mut reporter = Reporter::new();
     let (module, heads, entry_dir) = load_entry(file, &mut sources, &mut reporter)?;
-    check(module, &heads, file, &entry_dir, sources, reporter)
+    check(module, &heads, file, &entry_dir, sources, reporter, near)
 }
 
 type Entry = (Module, Vec<(String, paco_span::Span)>, PathBuf);
@@ -148,6 +163,7 @@ fn check(
     entry_dir: &Path,
     mut sources: SourceMap,
     mut reporter: Reporter,
+    near: Near<'_>,
 ) -> Result<Analysis, String> {
     let project = load_project_manifest(entry_dir);
     check_compiler_version(project.as_ref())?;
@@ -162,6 +178,14 @@ fn check(
     let prelude = load_prelude(&mut sources)?;
     let (mut module, prelude) =
         if is_prelude_file(file) { (prelude.unwrap_or(module), None) } else { (module, prelude) };
+    if let Some((path, offset)) = near {
+        let at = (0..).map(FileId::new).take_while(|file| sources.file_name(*file).is_some());
+        let at =
+            at.filter(|file| sources.file_name(*file).is_some_and(|name| canonical(Path::new(name)) == path)).last();
+        let mut others = OtherBodies { cursor: at.map(|file| (file, offset)) };
+        others.visit_module_mut(&mut module);
+        discovered.iter_mut().for_each(|file| others.visit_module_mut(&mut file.module));
+    }
     resolve_array_lengths(&mut module, &mut discovered);
     reporter.write_names(unique_names(&mut module, &uses, &mut discovered, prelude.as_ref()));
 
@@ -184,8 +208,12 @@ fn check(
 
     let mut index = index::Builder::new(&sources, &module, &discovered, prelude.as_ref(), &written);
     let mut tasks = Vec::new();
+    let mut offered = Vec::new();
     let entry = std::iter::once((None, &module));
     for (position, checked) in entry.chain(discovered.iter().enumerate().map(|(at, file)| (Some(at), &file.module))) {
+        if near.is_some() && position.is_some() {
+            break;
+        }
         let mut imports = visible_imports(checked, &discovered);
         if position.is_none_or(|at| discovered[at].qualifier != "core") {
             imports.extend(prelude.as_ref().map(|prelude| (String::new(), prelude)));
@@ -209,6 +237,10 @@ fn check(
         });
         let Some((typed, has_errors)) = typed else { continue };
         index.module(position.map_or(0, |at| at + 1), &typed);
+        if near.is_some() {
+            offered = typed.offered().to_vec();
+            continue;
+        }
         if resolved && !has_errors {
             let summary =
                 passes.run(|reporter| paco_borrow::check_typed_module(checked, &imports, &typed, reporter).ok());
@@ -216,6 +248,9 @@ fn check(
         }
     }
     let index = index.finish();
+    if near.is_some() {
+        return Ok(Analysis { sources, diagnostics: Vec::new(), index, offered });
+    }
     if !passes.found.has_errors() {
         check_tasks(&tasks, prelude.as_ref(), &mut passes);
     }
@@ -229,7 +264,28 @@ fn check(
         });
     }
     let diagnostics = passes.found.diagnostics().to_vec();
-    Ok(Analysis { sources: program.sources, diagnostics, index })
+    Ok(Analysis { sources: program.sources, diagnostics, index, offered })
+}
+
+/// Empties the body of each function the cursor isn't in, except the ones
+/// that say something about the rest: what runs at compile time, and what
+/// only its body says the type of.
+struct OtherBodies {
+    cursor: Option<(FileId, usize)>,
+}
+
+impl MutVisit for OtherBodies {
+    fn visit_fn_decl_mut(&mut self, function: &mut FnDecl) {
+        let span = function.span;
+        let has_cursor = self
+            .cursor
+            .is_some_and(|(file, offset)| span.file_id() == file && span.start() <= offset && offset <= span.end());
+        let is_open = function.return_ty.as_ref().is_some_and(|ty| matches!(ty, Ty::Existential(..)));
+        if !has_cursor && !function.is_comptime && !is_open {
+            function.body.stmts.clear();
+            function.body.tail = None;
+        }
+    }
 }
 
 type Checked<'a> = (&'a Module, Vec<(String, &'a Module)>, paco_borrow::TaskSummary);

@@ -18,6 +18,7 @@ use paco_diag::{Diagnostic, Severity};
 use paco_span::{FileId, Span};
 use serde_json::{Value, json};
 
+use crate::analysis::complete::complete;
 use crate::analysis::workspace::{FileEdit, FileRange, Program, Workspace};
 use crate::analysis::{Def, Kind, UseKind, canonical, type_text};
 use position::Encoding;
@@ -43,6 +44,8 @@ struct Server<W> {
     workspace: Workspace,
     /// The files that show diagnostics now.
     published: HashSet<PathBuf>,
+    /// The documentation of what the last completion offered.
+    offered_docs: Vec<String>,
     /// When to compute the diagnostics again.
     due: Option<Instant>,
     initialized: bool,
@@ -67,6 +70,7 @@ pub(crate) fn serve(input: impl Read + Send + 'static, output: impl Write) -> i3
         open: HashMap::new(),
         workspace: Workspace::default(),
         published: HashSet::new(),
+        offered_docs: Vec::new(),
         due: None,
         initialized: false,
         shut_down: false,
@@ -156,6 +160,8 @@ impl<W: Write> Server<W> {
                 let places = uses.iter().map(|used| program.range(program.def(used.def).place));
                 Ok(places.filter_map(|range| server.location(program, &range)).collect())
             }),
+            "textDocument/completion" => self.completion(params),
+            "completionItem/resolve" => Ok(self.resolved(params)),
             "textDocument/references" => self.references(params),
             "textDocument/documentHighlight" => {
                 self.at_position(params, |server, program, file, offset| Ok(server.highlights(program, file, offset)))
@@ -187,6 +193,7 @@ impl<W: Write> Server<W> {
             "capabilities": {
                 "positionEncoding": self.encoding.name(),
                 "textDocumentSync": {"openClose": true, "change": 1, "save": true},
+                "completionProvider": {"triggerCharacters": [".", ":", "/"], "resolveProvider": true},
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "referencesProvider": true,
@@ -391,6 +398,43 @@ impl<W: Write> Server<W> {
             .collect()
     }
 
+    fn completion(&mut self, params: &Value) -> Result<Value, Failure> {
+        let path = self.document(params)?;
+        let text = self.workspace.current_text(&path);
+        let offset = self.encoding.offset(&text, &params["position"]);
+        let offset = offset.ok_or_else(|| (INVALID_PARAMS, "`position` is not valid".to_string()))?;
+        let Some(found) = complete(self.workspace.open(), &path, offset) else { return Ok(json!([])) };
+        let word = self.encoding.range(&text, found.word.0, found.word.1);
+        self.offered_docs = found.candidates.iter().map(|candidate| candidate.doc.clone()).collect();
+        let items = found.candidates.iter().enumerate().map(|(at, candidate)| {
+            let mut item = json!({
+                "label": candidate.name,
+                "kind": candidate.kind.map_or(14, completion_kind),
+                "textEdit": {"range": word, "newText": candidate.text},
+                "sortText": format!("{}{}", candidate.rank, candidate.name),
+                "data": at,
+            });
+            if !candidate.signature.is_empty() {
+                item["detail"] = json!(candidate.signature.lines().next().unwrap_or("").trim_end_matches(" {"));
+            }
+            if let Some((place, import)) = &candidate.import {
+                item["additionalTextEdits"] =
+                    json!([{"range": self.encoding.range(&text, *place, *place), "newText": import}]);
+            }
+            item
+        });
+        Ok(items.collect())
+    }
+
+    fn resolved(&self, item: &Value) -> Value {
+        let mut item = item.clone();
+        let at = item["data"].as_u64().and_then(|at| usize::try_from(at).ok());
+        if let Some(doc) = at.and_then(|at| self.offered_docs.get(at)).filter(|doc| !doc.is_empty()) {
+            item["documentation"] = json!({"kind": "markdown", "value": doc});
+        }
+        item
+    }
+
     /// A document with a syntax error stays as it is: the diagnostics say why.
     fn formatting(&mut self, params: &Value) -> Result<Value, Failure> {
         let path = self.document(params)?;
@@ -581,6 +625,23 @@ fn symbol_kind(kind: Kind) -> u32 {
         Kind::Variant => 22,
         Kind::Struct => 23,
         Kind::TypeParam | Kind::AssocType => 26,
+    }
+}
+
+/// `CompletionItemKind` of the protocol.
+fn completion_kind(kind: Kind) -> u32 {
+    match kind {
+        Kind::Method => 2,
+        Kind::Function => 3,
+        Kind::Field => 5,
+        Kind::Param | Kind::Local => 6,
+        Kind::Trait => 8,
+        Kind::Module => 9,
+        Kind::Enum => 13,
+        Kind::Variant => 20,
+        Kind::Const => 21,
+        Kind::Struct => 22,
+        Kind::TypeParam | Kind::AssocType => 25,
     }
 }
 

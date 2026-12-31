@@ -146,7 +146,7 @@ pub(crate) fn type_text(ty: &Type) -> String {
 }
 
 /// The name of a type or a trait in the program, without its module.
-fn last_segment(name: &str) -> &str {
+pub(super) fn last_segment(name: &str) -> &str {
     name.split('<').next().unwrap_or(name).rsplit("::").next().unwrap_or(name)
 }
 

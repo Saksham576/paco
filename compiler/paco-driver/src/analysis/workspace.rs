@@ -129,6 +129,10 @@ impl Workspace {
         super::read_open(&self.open, path).unwrap_or_default()
     }
 
+    pub(crate) fn open(&self) -> &OpenFiles {
+        &self.open
+    }
+
     /// Takes the text of a document, or forgets it when it was closed.
     pub(crate) fn set_text(&mut self, path: &Path, text: Option<String>) {
         let open = Rc::make_mut(&mut self.open);
