@@ -8,6 +8,13 @@ prints it.
 
 ## [Unreleased]
 
+### Added
+
+- `net::NetError` has `display()`, as `io::IoError` does
+  ([#632](https://github.com/pacolang/paco/issues/632)).
+- `paco guide modules` lists the official libraries, with their addresses
+  ([#633](https://github.com/pacolang/paco/issues/633)).
+
 ### Fixed
 
 - `paco build script` and `paco clean script`, with a source file that has no
